@@ -135,6 +135,7 @@ main { padding: 34px 36px 52px; }.view { display: none; max-width: 1540px; margi
 
 .incident-drawer { width: min(820px, 96vw); background: #f5f7f7; }
 .drawer-header { min-height: 92px; padding: 20px 24px; background: rgba(255,255,255,.96); backdrop-filter: blur(14px); }
+.drawer-header > div:first-child { min-width: 0; flex: 1; }
 .drawer-header h2 { max-width: 470px; font-size: 1.15rem; }
 .drawer-header-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; }
 .download-button { display: flex; min-height: 42px; padding: 0 14px; align-items: center; gap: 8px; color: white; border: 0; border-radius: 10px; background: var(--teal-dark); font-size: .76rem; font-weight: 750; }
@@ -212,7 +213,7 @@ main { padding: 34px 36px 52px; }.view { display: none; max-width: 1540px; margi
 
 @media (max-width: 540px) {
   .drawer-header { align-items: flex-start; }
-  .drawer-header h2 { max-width: 42vw; }
+  .drawer-header h2 { max-width: 100%; }
   .drawer-header-actions { gap: 6px; }
   .drawer-header-actions .download-button { min-height: 38px; padding: 0 10px; font-size: .68rem; }
   .incident-hero-top { flex-direction: column-reverse; }
