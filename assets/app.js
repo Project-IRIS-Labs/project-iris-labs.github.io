@@ -192,9 +192,9 @@ function timelineItems(incident) {
   });
 }
 
-function listSection(title, icon, items, className = "") {
+function listSection(title, items) {
   if (!items?.length) return "";
-  return `<section class="detail-section"><h4><svg><use href="#${icon}"/></svg>${escapeHtml(title)}</h4><ul class="finding-list ${className}">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
+  return `<section class="detail-section"><h3>${escapeHtml(title)}</h3><ul class="detail-list">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
 }
 
 function alertField(label, value, monospace = false) {
@@ -202,27 +202,78 @@ function alertField(label, value, monospace = false) {
   return `<div class="alert-field"><span>${escapeHtml(label)}</span><strong class="${monospace ? "mono" : ""}">${escapeHtml(display)}</strong></div>`;
 }
 
+function option(value, label, selected) {
+  return `<option value="${value}"${value === selected ? " selected" : ""}>${label}</option>`;
+}
+
+function reviewSection(incident) {
+  const review = reviewFor(incident.id);
+  const saved = review.updated_at ? `${formatUtc(review.updated_at, true)} UTC 저장` : "아직 저장된 검토 없음";
+  return `<section class="detail-section review-section">
+    <div class="section-title-row"><div><h3>담당자 검토</h3><p>입력 내용은 이 브라우저에 저장됩니다.</p></div><span id="reviewSavedAt">${escapeHtml(saved)}</span></div>
+    <form id="reviewForm" class="review-form">
+      <label><span>처리 상태</span><select name="workflow_status">${option("new", "신규", review.workflow_status)}${option("triage", "검토 중", review.workflow_status)}${option("escalated", "에스컬레이션", review.workflow_status)}${option("resolved", "처리 완료", review.workflow_status)}</select></label>
+      <label><span>최종 판정</span><select name="analyst_verdict">${option("unreviewed", "미검토", review.analyst_verdict)}${option("true_positive", "악성", review.analyst_verdict)}${option("false_positive", "정상", review.analyst_verdict)}${option("inconclusive", "판단 보류", review.analyst_verdict)}</select></label>
+      <label class="review-assignee"><span>담당자</span><input name="assignee" maxlength="100" value="${escapeHtml(review.assignee)}" placeholder="담당자 이름"></label>
+      <label class="review-note"><span>분석 메모</span><textarea name="note" maxlength="5000" placeholder="조치 내용과 판단 근거를 기록하세요.">${escapeHtml(review.note)}</textarea></label>
+      <div class="review-actions"><button class="save-review-button" type="submit">검토 저장</button></div>
+    </form>
+  </section>`;
+}
+
 function rawAlertSection(incident) {
-  const event = incident.event || {};
-  return `<section class="detail-section alert-source-section"><div class="section-heading-row"><h4><svg><use href="#i-note"/></svg>원본 Alert 로그</h4><button id="copyAlertJson" class="small-action" type="button">JSON 복사</button></div><p class="section-description">탐지를 발생시킨 원본 이벤트의 주요 정보입니다.</p><div class="alert-field-grid">${alertField("발생 시각", formatDate(event.timestamp, true))}${alertField("호스트", event.host)}${alertField("이벤트 ID", event.event_code, true)}${alertField("채널", event.channel)}${alertField("Elasticsearch 인덱스", event.index, true)}${alertField("문서 ID", event.document_id, true)}</div><div class="alert-message-block"><span class="block-label">이벤트 메시지</span><pre class="alert-message-plain">${escapeHtml(event.message || "원본 이벤트 메시지가 없습니다.")}</pre></div><details class="raw-json-details"><summary>전체 Alert JSON 보기</summary><pre class="raw-event">${escapeHtml(JSON.stringify(incident.raw_alert || {}, null, 2))}</pre></details></section>`;
+  const alerts = incident.raw_alerts || [];
+  const cards = alerts.map((alert, index) => {
+    const event = alert.event || {};
+    const fields = event.fields || {};
+    const rule = alert.rule || {};
+    return `<details class="raw-alert-card"${index === 0 ? " open" : ""}>
+      <summary><span>Alert ${index + 1}</span><strong>${escapeHtml(rule.title || "Sigma Alert")}</strong><em>${escapeHtml(fields["event.code"] || "—")}</em></summary>
+      <div class="raw-alert-body">
+        <div class="alert-field-grid">
+          ${alertField("발생 시각", `${formatUtc(event.timestamp, true)} UTC`)}
+          ${alertField("호스트", event.host)}
+          ${alertField("이벤트 ID", fields["event.code"], true)}
+          ${alertField("채널", fields["winlog.channel"])}
+          ${alertField("Elasticsearch 인덱스", event.index, true)}
+          ${alertField("문서 ID", event.id, true)}
+        </div>
+        <div class="alert-message-block"><span>이벤트 메시지</span><pre>${escapeHtml(fields.message || "메시지 없음")}</pre></div>
+        <div class="json-actions"><button class="copy-alert-button" type="button" data-copy-alert="${index}">JSON 복사</button></div>
+        <details class="raw-json-details"><summary>전체 Alert JSON 보기</summary><pre>${escapeHtml(JSON.stringify(alert, null, 2))}</pre></details>
+      </div>
+    </details>`;
+  }).join("");
+  return `<section class="detail-section alert-source-section">
+    <div class="section-title-row"><div><h3>원본 Alert 로그</h3><p>탐지를 발생시킨 Sigma Alert ${alerts.length}건의 원본 필드입니다.</p></div></div>
+    <div class="raw-alert-list">${cards || `<div class="empty-state">표시할 원본 Alert가 없습니다.</div>`}</div>
+  </section>`;
 }
 
 function renderDrawer(incident) {
   const timeline = timelineItems(incident);
-  const rules = incident.rules.map((rule) => `<div class="rule-item"><svg><use href="#i-rule"/></svg><div><strong>${escapeHtml(rule.title)}</strong><small>${escapeHtml(rule.id)}</small></div>${badge(rule.level)}</div>`).join("");
-  const techniques = incident.techniques?.length ? incident.techniques.map((item) => `<span class="tag">${escapeHtml(item)}</span>`).join("") : `<p>연결된 ATT&amp;CK 기술 정보가 없습니다.</p>`;
-  const timelineHtml = timeline.length ? `<div class="timeline">${timeline.map((item, index) => `<div class="timeline-item"><span class="timeline-dot"></span><div class="timeline-card-wrap"><button class="timeline-card timeline-log-link" type="button" data-evidence-index="${index}"><time>${formatDate(item.timestamp, true)} · Event ${escapeHtml(item.code || "—")}</time><strong>${escapeHtml(item.title)}</strong>${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ""}<span class="timeline-action">원본 로그 보기</span></button>${item.linkedIncidentId ? `<button class="timeline-alert-link" type="button" data-linked-incident="${escapeHtml(item.linkedIncidentId)}">연결 Alert 보기</button>` : ""}</div></div>`).join("")}</div>` : `<p>표시할 관련 로그가 없습니다.</p>`;
+  const tags = [...incident.rules.map((rule) => rule.title), ...(incident.techniques || [])];
+  const timelineHtml = timeline.length ? `<div class="timeline">${timeline.map((item, index) => `<div class="timeline-item"><span class="timeline-dot"></span><div class="timeline-card-wrap"><button class="timeline-card timeline-log-link" type="button" data-evidence-index="${index}"><time>${escapeHtml(formatUtc(item.timestamp, true))} UTC · Event ${escapeHtml(item.code || "—")}</time><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail || "")}</small><span class="timeline-action">원본 로그 보기</span></button>${item.linkedIncidentId ? `<button class="timeline-alert-link" type="button" data-linked-incident="${escapeHtml(item.linkedIncidentId)}">연결 Alert 보기</button>` : ""}</div></div>`).join("")}</div>` : `<p>표시할 관련 로그가 없습니다.</p>`;
   $("#drawerId").textContent = incident.id;
   $("#drawerTitle").textContent = incident.title;
-  $("#drawerContent").innerHTML = `<section class="incident-hero"><div class="incident-hero-top"><div>${badge(incident.ai_verdict)}<h3>${escapeHtml(incident.summary)}</h3><p>${escapeHtml(incident.investigation)}</p></div><div class="risk-score"><strong>${incident.risk_score}</strong><span>RISK SCORE</span></div></div><div class="incident-meta"><div><span>평가 세트</span><strong>SET01</strong></div><div><span>호스트</span><strong>${escapeHtml(incident.host)}</strong></div><div><span>발생 시각</span><strong>${formatDate(incident.timestamp, true)}</strong></div><div><span>분석 상태</span><strong>분석 완료</strong></div></div><div class="incident-report-action"><button id="downloadReport" class="report-button" type="button"><svg><use href="#i-download"/></svg>HTML 보고서 내보내기</button></div></section><section class="detail-section"><h4><svg><use href="#i-rule"/></svg>탐지 정보</h4><div class="rule-list">${rules}</div><div class="tag-list" style="margin-top:12px">${techniques}</div><p class="muted">${incident.alert_count > 1 ? `동일 사건으로 묶인 Alert ${incident.alert_count}개` : "단일 Alert 사건"} · ${escapeHtml(incident.source)}</p></section><section class="detail-section"><h4><svg><use href="#i-clock"/></svg>관련 로그 타임라인</h4><p class="section-description">사건 분석에 사용된 증거 로그입니다. 각 항목이 별도의 악성 판정을 의미하지는 않습니다.</p>${timelineHtml}</section>${listSection("확인된 근거", "i-check", incident.findings)}${listSection("분석 한계", "i-alert", incident.limitations, "warning")}${listSection("권고 대응", "i-shield", incident.recommendations)}<section class="detail-section"><h4><svg><use href="#i-user"/></svg>담당자 검토</h4><form id="reviewForm" class="review-form"><label>처리 상태<select name="workflow_status"><option value="new">신규</option><option value="triage">검토 중</option><option value="escalated">에스컬레이션</option><option value="resolved">처리 완료</option></select></label><label>최종 판정<select name="analyst_verdict"><option value="unreviewed">미검토</option><option value="true_positive">악성</option><option value="false_positive">정상</option><option value="inconclusive">판단 보류</option></select></label><label>담당자<input name="assignee" maxlength="100" value="${escapeHtml(incident.assignee)}" placeholder="담당자 이름"></label><label class="full">분석 메모<textarea name="note" maxlength="5000" placeholder="조치 내용과 판단 근거를 기록하세요.">${escapeHtml(incident.note)}</textarea></label><div class="review-actions"><button class="primary-button" type="submit">검토 저장</button></div></form></section>${rawAlertSection(incident)}`;
+  $("#drawerContent").innerHTML = `
+    <section class="incident-hero">
+      <div class="incident-hero-top"><div>${badge(incident.ai_verdict)}<h3>${escapeHtml(incident.summary)}</h3><p>Sigma Alert ${incident.alert_count}개와 관련 로그 타임라인을 바탕으로 구성된 SET01 조사 결과입니다.</p></div><div class="risk"><span><strong>${incident.risk_score}</strong><small>RISK SCORE</small></span></div></div>
+      <div class="incident-meta"><div><span>호스트</span><strong>${escapeHtml(incident.host)}</strong></div><div><span>발생 시각</span><strong>${escapeHtml(formatUtc(incident.timestamp, true))} UTC</strong></div><div><span>원본 Alert</span><strong>${incident.alert_count}개</strong></div></div>
+    </section>
+    <section class="detail-section"><h3>탐지 정보</h3><div class="tag-list">${tags.map((value) => `<span class="tag">${escapeHtml(value)}</span>`).join("")}</div></section>
+    <section class="detail-section"><h3>관련 로그 타임라인</h3><p class="timeline-notice">사건 분석에 사용된 증거 로그입니다. 각 항목이 별도의 악성 판정을 의미하지는 않습니다.</p>${timelineHtml}</section>
+    ${listSection("확인된 근거", incident.findings)}
+    ${listSection("분석 한계", incident.limitations)}
+    ${listSection("권고 대응", incident.recommendations)}
+    ${reviewSection(incident)}
+    ${rawAlertSection(incident)}`;
   const form = $("#reviewForm");
-  form.workflow_status.value = incident.workflow_status;
-  form.analyst_verdict.value = incident.analyst_verdict;
   form.addEventListener("submit", saveReview);
-  $("#downloadReport").addEventListener("click", () => downloadReport(incident));
+  $("#downloadReport").onclick = () => downloadReport(incident);
   $$('[data-evidence-index]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => openEvidenceLog(incident, timeline[Number(button.dataset.evidenceIndex)])));
   $$('[data-linked-incident]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => openIncident(button.dataset.linkedIncident)));
-  $("#copyAlertJson").addEventListener("click", () => copyJson(incident.raw_alert || {}));
+  $$('[data-copy-alert]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => copyJson(incident.raw_alerts[Number(button.dataset.copyAlert)])));
 }
 
 function openIncident(id) {
@@ -251,6 +302,13 @@ function saveReview(event) {
   reviews[state.selected.id] = values;
   localStorage.setItem(REVIEW_STORAGE_KEY, JSON.stringify(reviews));
   Object.assign(state.selected, reviewFor(state.selected.id));
+  const savedAt = $("#reviewSavedAt");
+  if (savedAt) savedAt.textContent = `${formatUtc(values.updated_at, true)} UTC 저장`;
+  const button = $(".save-review-button", event.currentTarget);
+  if (button) {
+    button.textContent = "저장 완료";
+    setTimeout(() => { button.textContent = "검토 저장"; }, 1400);
+  }
   renderIncidentList();
   renderOverview();
   toast("담당자 검토 내용을 이 브라우저에 저장했습니다.");
@@ -362,9 +420,15 @@ function showView(name) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+function reportList(title, values) {
+  return `<section><h2>${escapeHtml(title)}</h2><ul>${(values || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
+}
+
 function reportHtml(item) {
   const timeline = item.evidence.map((event) => `<li><time>${escapeHtml(formatUtc(event.timestamp, true))} UTC · Event ${escapeHtml(event.event_code)}</time><strong>${escapeHtml(event.title)}</strong><p>${escapeHtml(event.detail)}</p></li>`).join("");
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(item.id)} IRIS 보고서</title><style>body{margin:0;background:#eef2f2;color:#182328;font-family:Arial,sans-serif;line-height:1.7}main{width:min(980px,calc(100% - 32px));margin:30px auto;padding:42px;background:white;border:1px solid #d9e2e3}h1{font-size:28px}h2{margin-top:36px;border-bottom:1px solid #dde4e5}.meta{color:#63747b}.timeline{display:grid;gap:10px;list-style:none;padding:0}.timeline li{padding:14px;background:#f6f8f8}</style></head><body><main><h1>${escapeHtml(item.title)}</h1><div class="meta">${escapeHtml(item.id)} · ${escapeHtml(item.host)} · ${escapeHtml(formatUtc(item.timestamp, true))} UTC</div><h2>요약</h2><p>${escapeHtml(item.summary)}</p><h2>관련 로그 타임라인</h2><ol class="timeline">${timeline}</ol></main></body></html>`;
+  const review = reviewFor(item.id);
+  const reviewHtml = review.updated_at ? `<section><h2>담당자 검토</h2><dl><dt>처리 상태</dt><dd>${escapeHtml(review.workflow_status)}</dd><dt>최종 판정</dt><dd>${escapeHtml(review.analyst_verdict)}</dd><dt>담당자</dt><dd>${escapeHtml(review.assignee || "미지정")}</dd><dt>분석 메모</dt><dd>${escapeHtml(review.note || "없음")}</dd></dl></section>` : "";
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(item.id)} IRIS 보고서</title><style>body{margin:0;background:#eef2f2;color:#182328;font-family:Arial,sans-serif;line-height:1.7}main{width:min(980px,calc(100% - 32px));margin:30px auto;padding:42px;background:white;border:1px solid #d9e2e3}header{padding-bottom:22px;border-bottom:2px solid #173e42}h1{margin:0 0 12px;font-size:28px}h2{margin:36px 0 14px;padding-bottom:8px;border-bottom:1px solid #dde4e5;font-size:18px}.meta{color:#63747b;font-size:13px}.verdict{display:inline-block;margin-top:14px;padding:5px 10px;color:#9f2f39;background:#f7e8ea;border-radius:99px;font-weight:bold}ul{padding-left:22px}.timeline{display:grid;gap:10px;list-style:none;padding:0}.timeline li{padding:14px;background:#f6f8f8;border:1px solid #e0e7e8}.timeline time,.timeline strong{display:block}.timeline time{color:#718087;font-family:Consolas,monospace;font-size:12px}.timeline strong{margin-top:5px}.timeline p{margin:5px 0 0;color:#52636a}dl{display:grid;grid-template-columns:130px 1fr;gap:8px 14px}dt{color:#718087}dd{margin:0}footer{margin-top:36px;padding-top:14px;border-top:1px solid #dde4e5;color:#718087;font-size:12px}@media(max-width:650px){main{width:100%;margin:0;padding:26px 18px;border:0}}</style></head><body><main><header><h1>${escapeHtml(item.title)}</h1><div class="meta">${escapeHtml(item.id)} · ${escapeHtml(item.host)} · ${escapeHtml(formatUtc(item.timestamp, true))} UTC</div><span class="verdict">AI 악성 판정 · Risk ${item.risk_score}</span></header><section><h2>요약</h2><p>${escapeHtml(item.summary)}</p></section><section><h2>관련 로그 타임라인</h2><ol class="timeline">${timeline}</ol></section>${reportList("확인된 근거", item.findings)}${reportList("분석 한계", item.limitations)}${reportList("권고 대응", item.recommendations)}${reviewHtml}<footer>IRIS · SET01 · DEDALE dataset</footer></main></body></html>`;
 }
 
 function downloadReport(item) {

@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#102c30">
   <link rel="icon" type="image/png" href="assets/iris-logo.png">
   <title>IRIS · Security Operations</title>
-  <link rel="stylesheet" href="assets/style.css?v=20261129-2">
+  <link rel="stylesheet" href="assets/style.css?v=20261129-3">
 </head>
 <body>
   <svg class="svg-defs" aria-hidden="true">
@@ -165,10 +165,16 @@
 
   <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
   <aside id="incidentDrawer" class="incident-drawer" aria-label="사건 상세" aria-hidden="true">
-    <header class="drawer-header"><div><p id="drawerId" class="eyebrow">INCIDENT</p><h2 id="drawerTitle">사건 상세</h2></div><button id="closeDrawer" class="icon-button" aria-label="닫기"><svg><use href="#i-close"/></svg></button></header>
+    <header class="drawer-header">
+      <div><p id="drawerId" class="eyebrow">INCIDENT</p><h2 id="drawerTitle">사건 상세</h2></div>
+      <div class="drawer-header-actions">
+        <button id="downloadReport" class="download-button" type="button"><svg><use href="#i-download"/></svg>HTML 보고서 내보내기</button>
+        <button id="closeDrawer" class="icon-button" type="button" aria-label="닫기"><svg><use href="#i-close"/></svg></button>
+      </div>
+    </header>
     <div id="drawerContent" class="drawer-content"></div>
   </aside>
   <div id="toast" class="toast hidden" role="status"></div>
-  <script src="assets/app.js?v=20261129-2" defer></script>
+  <script src="assets/app.js?v=20261129-3" defer></script>
 </body>
 </html>
