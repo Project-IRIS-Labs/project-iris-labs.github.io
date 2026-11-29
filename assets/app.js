@@ -1,7 +1,7 @@
 "use strict";
 
 const state = { data: null, incidents: [], selected: null, view: "overview", pendingLogTarget: null };
-const REVIEW_STORAGE_KEY = "iris-static-demo-reviews-v2";
+const REVIEW_STORAGE_KEY = "iris-analyst-reviews-v1";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -69,11 +69,15 @@ function rawEventSummary(alert) {
 
 function normalizeIncident(item) {
   const review = reviewFor(item.id);
-  const primaryAlert = item.raw_alerts?.[0] || {};
+  const rawAlerts = (item.raw_alerts || []).map((alert) => ({
+    ...alert,
+    event: { ...(alert.event || {}), index: "iris-windows-events" },
+  }));
+  const primaryAlert = rawAlerts[0] || {};
   return {
     ...item,
     dataset: "set01",
-    index: primaryAlert.event?.index || "dedale-winlogbeat-final-11pc-5h-set01",
+    index: primaryAlert.event?.index || "iris-windows-events",
     ai_verdict: item.verdict,
     analysis_status: "complete",
     workflow_status: review.workflow_status,
@@ -82,19 +86,19 @@ function normalizeIncident(item) {
     note: review.note,
     review_updated_at: review.updated_at,
     source: "Sigma",
-    rules: (item.rules || []).map((title, index) => ({ id: `SET01-RULE-${index + 1}`, title, level: item.severity })),
+    rules: (item.rules || []).map((title, index) => ({ id: `IRIS-RULE-${index + 1}`, title, level: item.severity })),
     event: rawEventSummary(primaryAlert),
     raw_alert: primaryAlert,
-    raw_alerts: item.raw_alerts || [],
+    raw_alerts: rawAlerts,
     evidence: (item.timeline || []).map((event, index) => ({ index: index + 1, timestamp: event.timestamp, event_code: String(event.event_code || ""), action: event.title, description: event.title, host: item.host, process: {}, file: {}, registry: {}, message: event.detail, detail: event.detail, title: event.title })),
     investigation: `Sigma Alert ${item.alert_count}개와 관련 로그를 바탕으로 구성된 조사 결과입니다.`,
   };
 }
 
 function populateDatasetSelectors() {
-  const option = `<option value="set01">SET01 · ${state.incidents.length}건</option>`;
+  const option = `<option value="set01">Windows 엔드포인트 · ${state.incidents.length}건</option>`;
   $("#overviewDataset").innerHTML = option;
-  $("#incidentDatasetFilter").innerHTML = `<option value="all">전체</option>${option}`;
+  $("#incidentDatasetFilter").innerHTML = `<option value="all">전체 환경</option>${option}`;
   $("#logDataset").innerHTML = option;
 }
 
@@ -145,8 +149,8 @@ function renderSeverity(items) {
 
 function incidentRow(item, compact = false) {
   const cells = compact
-    ? `<td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>SET01 · ${escapeHtml(item.id)} · Alert ${item.alert_count}개</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.workflow_status)}</td>`
-    : `<td>${badge(item.severity)}</td><td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>SET01 · ${escapeHtml(item.id)} · ${escapeHtml(item.source)}</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.analyst_verdict)}</td><td>${badge(item.workflow_status)}</td>`;
+    ? `<td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.id)} · Alert ${item.alert_count}개</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.workflow_status)}</td>`
+    : `<td>${badge(item.severity)}</td><td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.id)} · ${escapeHtml(item.source)}</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.analyst_verdict)}</td><td>${badge(item.workflow_status)}</td>`;
   return `<tr data-incident-id="${escapeHtml(item.id)}">${cells}<td><button class="row-button" type="button" aria-label="사건 열기"><svg><use href="#i-chevron"/></svg></button></td></tr>`;
 }
 
@@ -258,7 +262,7 @@ function renderDrawer(incident) {
   $("#drawerTitle").textContent = incident.title;
   $("#drawerContent").innerHTML = `
     <section class="incident-hero">
-      <div class="incident-hero-top"><div>${badge(incident.ai_verdict)}<h3>${escapeHtml(incident.summary)}</h3><p>Sigma Alert ${incident.alert_count}개와 관련 로그 타임라인을 바탕으로 구성된 SET01 조사 결과입니다.</p></div><div class="risk"><span><strong>${incident.risk_score}</strong><small>RISK SCORE</small></span></div></div>
+      <div class="incident-hero-top"><div>${badge(incident.ai_verdict)}<h3>${escapeHtml(incident.summary)}</h3><p>Sigma Alert ${incident.alert_count}개와 관련 로그 타임라인을 바탕으로 구성된 AI 조사 결과입니다.</p></div><div class="risk"><span><strong>${incident.risk_score}</strong><small>RISK SCORE</small></span></div></div>
       <div class="incident-meta"><div><span>호스트</span><strong>${escapeHtml(incident.host)}</strong></div><div><span>발생 시각</span><strong>${escapeHtml(formatUtc(incident.timestamp, true))} UTC</strong></div><div><span>원본 Alert</span><strong>${incident.alert_count}개</strong></div></div>
     </section>
     <section class="detail-section"><h3>탐지 정보</h3><div class="tag-list">${tags.map((value) => `<span class="tag">${escapeHtml(value)}</span>`).join("")}</div></section>
@@ -368,7 +372,7 @@ function renderLogs() {
   $("#logTotal").textContent = all.length.toLocaleString("ko-KR");
   $("#logReturned").textContent = events.length.toLocaleString("ko-KR");
   $("#logTook").textContent = "0";
-  $("#logQueryRange").textContent = `SET01 · ${formatUtc(start)} ~ ${formatUtc(end)} · UTC`;
+  $("#logQueryRange").textContent = `Windows 엔드포인트 · ${formatUtc(start)} ~ ${formatUtc(end)} · UTC`;
   const body = $("#logTable");
   if (!events.length) { body.innerHTML = `<tr><td colspan="7"><div class="empty-state">선택한 시간과 조건에 맞는 로그가 없습니다.</div></td></tr>`; state.pendingLogTarget = null; return; }
   let targetIndex = -1;
@@ -428,7 +432,7 @@ function reportHtml(item) {
   const timeline = item.evidence.map((event) => `<li><time>${escapeHtml(formatUtc(event.timestamp, true))} UTC · Event ${escapeHtml(event.event_code)}</time><strong>${escapeHtml(event.title)}</strong><p>${escapeHtml(event.detail)}</p></li>`).join("");
   const review = reviewFor(item.id);
   const reviewHtml = review.updated_at ? `<section><h2>담당자 검토</h2><dl><dt>처리 상태</dt><dd>${escapeHtml(review.workflow_status)}</dd><dt>최종 판정</dt><dd>${escapeHtml(review.analyst_verdict)}</dd><dt>담당자</dt><dd>${escapeHtml(review.assignee || "미지정")}</dd><dt>분석 메모</dt><dd>${escapeHtml(review.note || "없음")}</dd></dl></section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(item.id)} IRIS 보고서</title><style>body{margin:0;background:#eef2f2;color:#182328;font-family:Arial,sans-serif;line-height:1.7}main{width:min(980px,calc(100% - 32px));margin:30px auto;padding:42px;background:white;border:1px solid #d9e2e3}header{padding-bottom:22px;border-bottom:2px solid #173e42}h1{margin:0 0 12px;font-size:28px}h2{margin:36px 0 14px;padding-bottom:8px;border-bottom:1px solid #dde4e5;font-size:18px}.meta{color:#63747b;font-size:13px}.verdict{display:inline-block;margin-top:14px;padding:5px 10px;color:#9f2f39;background:#f7e8ea;border-radius:99px;font-weight:bold}ul{padding-left:22px}.timeline{display:grid;gap:10px;list-style:none;padding:0}.timeline li{padding:14px;background:#f6f8f8;border:1px solid #e0e7e8}.timeline time,.timeline strong{display:block}.timeline time{color:#718087;font-family:Consolas,monospace;font-size:12px}.timeline strong{margin-top:5px}.timeline p{margin:5px 0 0;color:#52636a}dl{display:grid;grid-template-columns:130px 1fr;gap:8px 14px}dt{color:#718087}dd{margin:0}footer{margin-top:36px;padding-top:14px;border-top:1px solid #dde4e5;color:#718087;font-size:12px}@media(max-width:650px){main{width:100%;margin:0;padding:26px 18px;border:0}}</style></head><body><main><header><h1>${escapeHtml(item.title)}</h1><div class="meta">${escapeHtml(item.id)} · ${escapeHtml(item.host)} · ${escapeHtml(formatUtc(item.timestamp, true))} UTC</div><span class="verdict">AI 악성 판정 · Risk ${item.risk_score}</span></header><section><h2>요약</h2><p>${escapeHtml(item.summary)}</p></section><section><h2>관련 로그 타임라인</h2><ol class="timeline">${timeline}</ol></section>${reportList("확인된 근거", item.findings)}${reportList("분석 한계", item.limitations)}${reportList("권고 대응", item.recommendations)}${reviewHtml}<footer>IRIS · SET01 · DEDALE dataset</footer></main></body></html>`;
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(item.id)} IRIS 보고서</title><style>body{margin:0;background:#eef2f2;color:#182328;font-family:Arial,sans-serif;line-height:1.7}main{width:min(980px,calc(100% - 32px));margin:30px auto;padding:42px;background:white;border:1px solid #d9e2e3}header{padding-bottom:22px;border-bottom:2px solid #173e42}h1{margin:0 0 12px;font-size:28px}h2{margin:36px 0 14px;padding-bottom:8px;border-bottom:1px solid #dde4e5;font-size:18px}.meta{color:#63747b;font-size:13px}.verdict{display:inline-block;margin-top:14px;padding:5px 10px;color:#9f2f39;background:#f7e8ea;border-radius:99px;font-weight:bold}ul{padding-left:22px}.timeline{display:grid;gap:10px;list-style:none;padding:0}.timeline li{padding:14px;background:#f6f8f8;border:1px solid #e0e7e8}.timeline time,.timeline strong{display:block}.timeline time{color:#718087;font-family:Consolas,monospace;font-size:12px}.timeline strong{margin-top:5px}.timeline p{margin:5px 0 0;color:#52636a}dl{display:grid;grid-template-columns:130px 1fr;gap:8px 14px}dt{color:#718087}dd{margin:0}footer{margin-top:36px;padding-top:14px;border-top:1px solid #dde4e5;color:#718087;font-size:12px}@media(max-width:650px){main{width:100%;margin:0;padding:26px 18px;border:0}}</style></head><body><main><header><h1>${escapeHtml(item.title)}</h1><div class="meta">${escapeHtml(item.id)} · ${escapeHtml(item.host)} · ${escapeHtml(formatUtc(item.timestamp, true))} UTC</div><span class="verdict">AI 악성 판정 · Risk ${item.risk_score}</span></header><section><h2>요약</h2><p>${escapeHtml(item.summary)}</p></section><section><h2>관련 로그 타임라인</h2><ol class="timeline">${timeline}</ol></section>${reportList("확인된 근거", item.findings)}${reportList("분석 한계", item.limitations)}${reportList("권고 대응", item.recommendations)}${reviewHtml}<footer>IRIS Security Operations · Incident Report</footer></main></body></html>`;
 }
 
 function downloadReport(item) {
