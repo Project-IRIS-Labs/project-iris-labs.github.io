@@ -1,174 +1,200 @@
 "use strict";
 
-const state = { data: null, view: "overview", selected: null, evidenceTarget: null };
-const REVIEW_STORAGE_KEY = "iris-static-demo-reviews-v1";
+const state = { data: null, incidents: [], selected: null, view: "overview", pendingLogTarget: null };
+const REVIEW_STORAGE_KEY = "iris-static-demo-reviews-v2";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
+  return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 }
 
-function formatUtc(value, seconds = false) {
+function formatDate(value, withSeconds = false) {
+  if (!value) return "—";
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value || "—");
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "UTC",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: seconds ? "2-digit" : undefined,
-    hour12: false,
-  }).format(date).replace(",", "");
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: withSeconds ? "2-digit" : undefined, hour12: false }).format(date);
 }
 
-function badge(value) {
-  const labels = { high: "High", medium: "Medium", true_positive: "악성" };
-  return `<span class="badge ${escapeHtml(value)}">${escapeHtml(labels[value] || value)}</span>`;
+function formatUtc(value, withSeconds = true) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: withSeconds ? "2-digit" : undefined, hour12: false }).format(date).replace(",", "");
 }
 
-function incidentRow(item, compact = false) {
-  const name = `<div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.id)} · Sigma Alert ${item.alert_count}개</small></div>`;
-  if (compact) {
-    return `<tr data-incident="${escapeHtml(item.id)}"><td>${name}</td><td class="host">${escapeHtml(item.host)}</td><td>${formatUtc(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.verdict)}</td><td><button class="row-button" type="button" aria-label="사건 열기">＋</button></td></tr>`;
-  }
-  return `<tr data-incident="${escapeHtml(item.id)}"><td>${badge(item.severity)}</td><td>${name}</td><td class="host">${escapeHtml(item.host)}</td><td>${formatUtc(item.timestamp)}</td><td>${item.alert_count}개</td><td>${badge(item.verdict)}</td><td><button class="row-button" type="button" aria-label="사건 열기">＋</button></td></tr>`;
+function isoToUtcInput(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 19);
 }
 
-function bindIncidentRows(root) {
-  $$('[data-incident]', root).forEach((row) => row.addEventListener("click", () => openIncident(row.dataset.incident)));
+function utcInputToDate(value) {
+  const date = new Date(`${value}Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function renderOverview() {
-  const meta = state.data.meta;
-  $("#metricAlerts").textContent = meta.raw_alerts;
-  $("#metricIncidents").textContent = meta.malicious_incidents;
-  $("#metricHosts").textContent = 1;
-  $("#metricCoverage").textContent = `${Math.round(meta.evidence_process_coverage * 100)}%`;
-  $("#navAlertCount").textContent = meta.raw_alerts;
-  const ordered = [...state.data.incidents].sort((left, right) => new Date(left.timestamp) - new Date(right.timestamp));
-  const maxRisk = Math.max(...ordered.map((item) => item.risk_score));
-  $("#flowChart").innerHTML = ordered.map((item) => {
-    const height = Math.max(28, Math.round((item.risk_score / maxRisk) * 165));
-    return `<button class="flow-column" type="button" data-incident="${escapeHtml(item.id)}" title="${escapeHtml(item.title)} · Risk ${item.risk_score}"><span class="flow-bar-wrap"><i class="flow-bar" style="height:${height}px"></i></span><span class="flow-time">${escapeHtml(formatUtc(item.timestamp).slice(-5))}</span></button>`;
-  }).join("");
-  bindIncidentRows($("#flowChart"));
-  const recent = [...ordered].reverse();
-  $("#recentTable").innerHTML = recent.map((item) => incidentRow(item, true)).join("");
-  bindIncidentRows($("#recentTable"));
+const labels = {
+  true_positive: "악성", false_positive: "정상", inconclusive: "판단 보류", pending: "분석 중",
+  critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info",
+  new: "신규", triage: "검토 중", escalated: "에스컬레이션", resolved: "처리 완료", unreviewed: "미검토",
+};
+
+function badge(value, fallback = "—") {
+  const safe = String(value || "unreviewed").replace(/[^a-z_]/g, "");
+  return `<span class="badge ${safe}">${escapeHtml(labels[value] || fallback)}</span>`;
 }
 
-function renderIncidents() {
-  const query = $("#alertSearch").value.trim().toLowerCase();
-  const severity = $("#severityFilter").value;
-  const filtered = state.data.incidents.filter((item) => {
-    const text = `${item.id} ${item.title} ${item.host} ${item.summary} ${item.rules.join(" ")}`.toLowerCase();
-    return (!query || text.includes(query)) && (severity === "all" || item.severity === severity);
-  });
-  $("#incidentCount").textContent = filtered.length;
-  $("#incidentTable").innerHTML = filtered.map((item) => incidentRow(item)).join("");
-  $("#alertEmpty").classList.toggle("hidden", filtered.length > 0);
-  bindIncidentRows($("#incidentTable"));
-}
-
-function evidenceItems() {
-  return state.data.incidents.flatMap((incident) => incident.timeline.map((event, index) => ({
-    ...event,
-    evidence_key: `${incident.id}:${index}`,
-    incident_id: incident.id,
-    host: incident.host,
-  }))).sort((left, right) => new Date(left.timestamp) - new Date(right.timestamp));
-}
-
-function renderEvidence() {
-  const query = $("#evidenceSearch").value.trim().toLowerCase();
-  const filtered = evidenceItems().filter((item) => `${item.timestamp} ${item.event_code} ${item.title} ${item.detail} ${item.incident_id}`.toLowerCase().includes(query));
-  $("#evidenceCount").textContent = `${filtered.length}개 이벤트`;
-  $("#evidenceList").innerHTML = filtered.length ? filtered.map((item) => `<button class="evidence-row${item.evidence_key === state.evidenceTarget ? " evidence-target" : ""}" type="button" data-incident="${escapeHtml(item.incident_id)}" data-evidence-key="${escapeHtml(item.evidence_key)}"><time class="evidence-time">${escapeHtml(formatUtc(item.timestamp, true))} UTC</time><span class="event-code">Event ${escapeHtml(item.event_code)}</span><span class="evidence-detail"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></span></button>`).join("") : `<div class="empty-state">조건에 맞는 증거 이벤트가 없습니다.</div>`;
-  bindIncidentRows($("#evidenceList"));
-  if (state.evidenceTarget) {
-    const target = $(`[data-evidence-key="${state.evidenceTarget}"]`, $("#evidenceList"));
-    if (target) requestAnimationFrame(() => target.scrollIntoView({ behavior: "smooth", block: "center" }));
-  }
-}
-
-function linkedIncidentForEvidence(current, event) {
-  return state.data.incidents.find((candidate) => candidate.id !== current.id && candidate.raw_alerts.some((alert) => {
-    const source = alert.event || {};
-    const fields = source.fields || {};
-    return source.timestamp === event.timestamp
-      && source.host === current.host
-      && String(fields["event.code"] || "") === String(event.event_code || "");
-  }));
-}
-
-function openEvidenceItem(incident, index) {
-  state.evidenceTarget = `${incident.id}:${index}`;
-  $("#evidenceSearch").value = "";
-  closeDrawer();
-  showView("evidence");
-  toast("선택한 사건 증거 로그로 이동했습니다.");
-}
-
-function showView(name, updateHash = true) {
-  const valid = ["overview", "alerts", "evidence", "about"];
-  state.view = valid.includes(name) ? name : "overview";
-  $$(".view").forEach((view) => view.classList.toggle("active", view.id === `${state.view}View`));
-  $$(".nav-item").forEach((button) => button.classList.toggle("active", button.dataset.view === state.view));
-  $("#sidebar").classList.remove("open");
-  if (state.view === "alerts") renderIncidents();
-  if (state.view === "evidence") renderEvidence();
-  if (updateHash) history.replaceState(null, "", `#${state.view}`);
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function listSection(title, items) {
-  if (!items?.length) return "";
-  return `<section class="detail-section"><h3>${escapeHtml(title)}</h3><ul class="detail-list">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
+function toast(message, error = false) {
+  const element = $("#toast");
+  element.textContent = message;
+  element.classList.toggle("error", error);
+  element.classList.remove("hidden");
+  clearTimeout(element._timer);
+  element._timer = setTimeout(() => element.classList.add("hidden"), 3000);
 }
 
 function storedReviews() {
-  try {
-    return JSON.parse(localStorage.getItem(REVIEW_STORAGE_KEY) || "{}");
-  } catch (_) {
-    return {};
-  }
+  try { return JSON.parse(localStorage.getItem(REVIEW_STORAGE_KEY) || "{}"); } catch (_) { return {}; }
 }
 
-function incidentReview(id) {
+function reviewFor(id) {
+  return { workflow_status: "new", analyst_verdict: "unreviewed", assignee: "", note: "", updated_at: "", ...(storedReviews()[id] || {}) };
+}
+
+function rawEventSummary(alert) {
+  const event = alert?.event || {};
+  const fields = event.fields || {};
+  return { index: event.index, document_id: event.id, timestamp: event.timestamp, host: event.host, event_code: fields["event.code"], channel: fields["winlog.channel"], message: fields.message };
+}
+
+function normalizeIncident(item) {
+  const review = reviewFor(item.id);
+  const primaryAlert = item.raw_alerts?.[0] || {};
   return {
-    workflow_status: "new",
-    analyst_verdict: "unreviewed",
-    assignee: "",
-    note: "",
-    updated_at: "",
-    ...(storedReviews()[id] || {}),
+    ...item,
+    dataset: "set01",
+    index: primaryAlert.event?.index || "dedale-winlogbeat-final-11pc-5h-set01",
+    ai_verdict: item.verdict,
+    analysis_status: "complete",
+    workflow_status: review.workflow_status,
+    analyst_verdict: review.analyst_verdict,
+    assignee: review.assignee,
+    note: review.note,
+    review_updated_at: review.updated_at,
+    source: "Sigma",
+    rules: (item.rules || []).map((title, index) => ({ id: `SET01-RULE-${index + 1}`, title, level: item.severity })),
+    event: rawEventSummary(primaryAlert),
+    raw_alert: primaryAlert,
+    raw_alerts: item.raw_alerts || [],
+    evidence: (item.timeline || []).map((event, index) => ({ index: index + 1, timestamp: event.timestamp, event_code: String(event.event_code || ""), action: event.title, description: event.title, host: item.host, process: {}, file: {}, registry: {}, message: event.detail, detail: event.detail, title: event.title })),
+    investigation: `Sigma Alert ${item.alert_count}개와 관련 로그를 바탕으로 구성된 조사 결과입니다.`,
   };
 }
 
-function option(value, label, selected) {
-  return `<option value="${value}"${value === selected ? " selected" : ""}>${label}</option>`;
+function populateDatasetSelectors() {
+  const option = `<option value="set01">SET01 · ${state.incidents.length}건</option>`;
+  $("#overviewDataset").innerHTML = option;
+  $("#incidentDatasetFilter").innerHTML = `<option value="all">전체</option>${option}`;
+  $("#logDataset").innerHTML = option;
 }
 
-function reviewSection(item) {
-  const review = incidentReview(item.id);
-  const saved = review.updated_at ? `${formatUtc(review.updated_at, true)} UTC 저장` : "아직 저장된 검토 없음";
-  return `<section class="detail-section review-section">
-    <div class="section-title-row"><div><h3>담당자 검토</h3><p>공개 데모에서는 이 브라우저에만 저장됩니다.</p></div><span id="reviewSavedAt">${escapeHtml(saved)}</span></div>
-    <form id="reviewForm" class="review-form">
-      <label><span>처리 상태</span><select name="workflow_status">${option("new", "신규", review.workflow_status)}${option("triage", "검토 중", review.workflow_status)}${option("escalated", "에스컬레이션", review.workflow_status)}${option("resolved", "처리 완료", review.workflow_status)}</select></label>
-      <label><span>최종 판정</span><select name="analyst_verdict">${option("unreviewed", "미검토", review.analyst_verdict)}${option("true_positive", "악성", review.analyst_verdict)}${option("false_positive", "정상", review.analyst_verdict)}${option("inconclusive", "판단 보류", review.analyst_verdict)}</select></label>
-      <label class="review-assignee"><span>담당자</span><input name="assignee" maxlength="100" value="${escapeHtml(review.assignee)}" placeholder="담당자 이름"></label>
-      <label class="review-note"><span>분석 메모</span><textarea name="note" maxlength="5000" placeholder="조치 내용과 판단 근거를 기록하세요.">${escapeHtml(review.note)}</textarea></label>
-      <div class="review-actions"><button class="save-review-button" type="submit">검토 저장</button></div>
-    </form>
-  </section>`;
+function incidentWindow() {
+  const mode = $("#trendMode").value;
+  let start;
+  let end;
+  if (mode === "realtime") {
+    end = new Date(state.data.meta.end);
+    start = new Date(end.getTime() - 3600000);
+  } else if (mode === "duration") {
+    start = utcInputToDate($("#trendDurationStart").value) || new Date(state.data.meta.start);
+    const amount = Math.max(1, Number($("#trendDurationAmount").value || 60));
+    end = new Date(start.getTime() + amount * ($("#trendDurationUnit").value === "hours" ? 3600000 : 60000));
+  } else {
+    start = utcInputToDate($("#trendRangeStart").value) || new Date(state.data.meta.start);
+    end = utcInputToDate($("#trendRangeEnd").value) || new Date(state.data.meta.end);
+  }
+  const incidents = state.incidents.filter((item) => { const timestamp = new Date(item.timestamp); return timestamp >= start && timestamp <= end; });
+  return { start, end, incidents };
+}
+
+function renderTrend(items, start, end) {
+  const container = $("#trendChart");
+  if (!items.length) {
+    container.innerHTML = `<div class="empty-state">선택한 시간대에 사건이 없습니다.</div>`;
+    $("#trendRangeLabel").textContent = `${formatUtc(start, false)} ~ ${formatUtc(end, false)} · 사건 0건`;
+    return;
+  }
+  const buckets = [...items].sort((left, right) => new Date(left.timestamp) - new Date(right.timestamp)).map((item) => ({ time: formatUtc(item.timestamp, false).slice(5), true_positive: item.ai_verdict === "true_positive" ? 1 : 0, inconclusive: item.ai_verdict === "inconclusive" ? 1 : 0 }));
+  container.innerHTML = buckets.map((item) => `<div class="trend-column" title="${escapeHtml(item.time)} · 악성 ${item.true_positive}, 보류 ${item.inconclusive}"><div class="trend-bars"><i class="trend-bar malicious" style="height:${item.true_positive ? 150 : 0}px"></i><i class="trend-bar uncertain" style="height:${item.inconclusive ? 150 : 0}px"></i></div><span class="trend-label">${escapeHtml(item.time)}</span></div>`).join("");
+  $("#trendRangeLabel").textContent = `${formatUtc(start, false)} ~ ${formatUtc(end, false)} · 사건 ${items.length}건`;
+}
+
+function renderSeverity(items) {
+  const values = items.reduce((counts, item) => { counts[item.severity] = (counts[item.severity] || 0) + 1; return counts; }, {});
+  const total = items.length;
+  const order = ["critical", "high", "medium", "low"];
+  const colors = { critical: "#bd3d46", high: "#d68635", medium: "#3970a3", low: "#83949b" };
+  let cursor = 0;
+  const stops = [];
+  order.forEach((key) => { const ratio = total ? ((values[key] || 0) / total) * 100 : 0; stops.push(`${colors[key]} ${cursor}% ${cursor + ratio}%`); cursor += ratio; });
+  const donut = $("#severityDonut");
+  donut.style.background = total ? `conic-gradient(${stops.join(",")})` : "#e8edef";
+  donut.querySelector("strong").textContent = total;
+  $("#severityLegend").innerHTML = order.map((key) => `<div class="severity-item"><i style="background:${colors[key]}"></i><span>${labels[key]}</span><strong>${values[key] || 0}</strong></div>`).join("");
+}
+
+function incidentRow(item, compact = false) {
+  const cells = compact
+    ? `<td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>SET01 · ${escapeHtml(item.id)} · Alert ${item.alert_count}개</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.workflow_status)}</td>`
+    : `<td>${badge(item.severity)}</td><td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>SET01 · ${escapeHtml(item.id)} · ${escapeHtml(item.source)}</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.analyst_verdict)}</td><td>${badge(item.workflow_status)}</td>`;
+  return `<tr data-incident-id="${escapeHtml(item.id)}">${cells}<td><button class="row-button" type="button" aria-label="사건 열기"><svg><use href="#i-chevron"/></svg></button></td></tr>`;
+}
+
+function bindRows(root) {
+  $$('tr[data-incident-id]', root).forEach((row) => row.addEventListener("click", () => openIncident(row.dataset.incidentId)));
+}
+
+function renderOverview() {
+  const { start, end, incidents } = incidentWindow();
+  $("#metricTotal").textContent = incidents.length;
+  $("#metricUnreviewed").textContent = `미검토 ${incidents.filter((item) => item.analyst_verdict === "unreviewed").length}건`;
+  $("#metricMalicious").textContent = incidents.filter((item) => item.ai_verdict === "true_positive").length;
+  $("#metricInconclusive").textContent = incidents.filter((item) => item.ai_verdict === "inconclusive").length;
+  $("#metricHosts").textContent = new Set(incidents.map((item) => item.host)).size;
+  $("#metricAnalyzing").textContent = "분석 중 0건";
+  $("#navIncidentCount").textContent = state.incidents.length;
+  renderTrend(incidents, start, end);
+  renderSeverity(incidents);
+  const recent = [...incidents].sort((left, right) => new Date(right.timestamp) - new Date(left.timestamp)).slice(0, 6);
+  $("#recentTable").innerHTML = recent.length ? recent.map((item) => incidentRow(item, true)).join("") : `<tr><td colspan="7"><div class="empty-state">표시할 사건이 없습니다.</div></td></tr>`;
+  bindRows($("#recentTable"));
+}
+
+function renderIncidentList() {
+  const query = $("#incidentSearch").value.trim().toLowerCase();
+  const verdict = $("#verdictFilter").value;
+  const severity = $("#severityFilter").value;
+  const workflow = $("#workflowFilter").value;
+  const filtered = state.incidents.filter((item) => {
+    const text = `${item.id} ${item.title} ${item.host} ${item.summary} ${item.rules.map((rule) => rule.title).join(" ")}`.toLowerCase();
+    return (!query || text.includes(query)) && (verdict === "all" || item.ai_verdict === verdict) && (severity === "all" || item.severity === severity) && (workflow === "all" || item.workflow_status === workflow);
+  });
+  $("#incidentTotal").textContent = filtered.length;
+  $("#incidentTable").innerHTML = filtered.map((item) => incidentRow(item)).join("");
+  $("#listEmpty").classList.toggle("hidden", filtered.length > 0);
+  bindRows($("#incidentTable"));
+}
+
+function timelineItems(incident) {
+  return incident.evidence.map((item) => {
+    const linked = state.incidents.find((candidate) => candidate.id !== incident.id && candidate.raw_alerts.some((alert) => alert.event?.timestamp === item.timestamp && alert.event?.host === incident.host && String(alert.event?.fields?.["event.code"] || "") === String(item.event_code || "")));
+    return { ...item, code: item.event_code, linkedIncidentId: linked?.id, title: item.title || item.action || `Event ${item.event_code}`, detail: item.detail || item.message };
+  });
+}
+
+function listSection(title, icon, items, className = "") {
+  if (!items?.length) return "";
+  return `<section class="detail-section"><h4><svg><use href="#${icon}"/></svg>${escapeHtml(title)}</h4><ul class="finding-list ${className}">${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
 }
 
 function alertField(label, value, monospace = false) {
@@ -176,123 +202,169 @@ function alertField(label, value, monospace = false) {
   return `<div class="alert-field"><span>${escapeHtml(label)}</span><strong class="${monospace ? "mono" : ""}">${escapeHtml(display)}</strong></div>`;
 }
 
-function rawAlertSection(item) {
-  const alerts = item.raw_alerts || [];
-  const cards = alerts.map((alert, index) => {
-    const event = alert.event || {};
-    const fields = event.fields || {};
-    const rule = alert.rule || {};
-    return `<details class="raw-alert-card"${index === 0 ? " open" : ""}>
-      <summary><span>Alert ${index + 1}</span><strong>${escapeHtml(rule.title || "Sigma Alert")}</strong><em>${escapeHtml(fields["event.code"] || "—")}</em></summary>
-      <div class="raw-alert-body">
-        <div class="alert-field-grid">
-          ${alertField("발생 시각", `${formatUtc(event.timestamp, true)} UTC`)}
-          ${alertField("호스트", event.host)}
-          ${alertField("이벤트 ID", fields["event.code"], true)}
-          ${alertField("채널", fields["winlog.channel"])}
-          ${alertField("Elasticsearch 인덱스", event.index, true)}
-          ${alertField("문서 ID", event.id, true)}
-        </div>
-        <div class="alert-message-block"><span>이벤트 메시지</span><pre>${escapeHtml(fields.message || "메시지 없음")}</pre></div>
-        <div class="json-actions"><button class="copy-alert-button" type="button" data-copy-alert="${index}">JSON 복사</button></div>
-        <details class="raw-json-details"><summary>전체 Alert JSON 보기</summary><pre>${escapeHtml(JSON.stringify(alert, null, 2))}</pre></details>
-      </div>
-    </details>`;
-  }).join("");
-  return `<section class="detail-section alert-source-section">
-    <div class="section-title-row"><div><h3>원본 Alert 로그</h3><p>탐지를 발생시킨 Sigma Alert ${alerts.length}건의 원본 필드입니다.</p></div></div>
-    <div class="raw-alert-list">${cards || `<div class="empty-state">표시할 원본 Alert가 없습니다.</div>`}</div>
-  </section>`;
+function rawAlertSection(incident) {
+  const event = incident.event || {};
+  return `<section class="detail-section alert-source-section"><div class="section-heading-row"><h4><svg><use href="#i-note"/></svg>원본 Alert 로그</h4><button id="copyAlertJson" class="small-action" type="button">JSON 복사</button></div><p class="section-description">탐지를 발생시킨 원본 이벤트의 주요 정보입니다.</p><div class="alert-field-grid">${alertField("발생 시각", formatDate(event.timestamp, true))}${alertField("호스트", event.host)}${alertField("이벤트 ID", event.event_code, true)}${alertField("채널", event.channel)}${alertField("Elasticsearch 인덱스", event.index, true)}${alertField("문서 ID", event.document_id, true)}</div><div class="alert-message-block"><span class="block-label">이벤트 메시지</span><pre class="alert-message-plain">${escapeHtml(event.message || "원본 이벤트 메시지가 없습니다.")}</pre></div><details class="raw-json-details"><summary>전체 Alert JSON 보기</summary><pre class="raw-event">${escapeHtml(JSON.stringify(incident.raw_alert || {}, null, 2))}</pre></details></section>`;
 }
 
-async function copyJson(value) {
-  const text = JSON.stringify(value, null, 2);
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch (_) {
-    const field = document.createElement("textarea");
-    field.value = text;
-    field.style.position = "fixed";
-    field.style.opacity = "0";
-    document.body.appendChild(field);
-    field.select();
-    document.execCommand("copy");
-    field.remove();
-  }
-  toast("Alert JSON을 복사했습니다.");
-}
-
-function saveReview(event, item) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const record = Object.fromEntries(new FormData(form).entries());
-  record.updated_at = new Date().toISOString();
-  const reviews = storedReviews();
-  reviews[item.id] = record;
-  localStorage.setItem(REVIEW_STORAGE_KEY, JSON.stringify(reviews));
-  $("#reviewSavedAt").textContent = `${formatUtc(record.updated_at, true)} UTC 저장`;
-  const button = $(".save-review-button", form);
-  button.textContent = "저장 완료";
-  setTimeout(() => { button.textContent = "검토 저장"; }, 1400);
-  toast("담당자 검토 내용을 이 브라우저에 저장했습니다.");
+function renderDrawer(incident) {
+  const timeline = timelineItems(incident);
+  const rules = incident.rules.map((rule) => `<div class="rule-item"><svg><use href="#i-rule"/></svg><div><strong>${escapeHtml(rule.title)}</strong><small>${escapeHtml(rule.id)}</small></div>${badge(rule.level)}</div>`).join("");
+  const techniques = incident.techniques?.length ? incident.techniques.map((item) => `<span class="tag">${escapeHtml(item)}</span>`).join("") : `<p>연결된 ATT&amp;CK 기술 정보가 없습니다.</p>`;
+  const timelineHtml = timeline.length ? `<div class="timeline">${timeline.map((item, index) => `<div class="timeline-item"><span class="timeline-dot"></span><div class="timeline-card-wrap"><button class="timeline-card timeline-log-link" type="button" data-evidence-index="${index}"><time>${formatDate(item.timestamp, true)} · Event ${escapeHtml(item.code || "—")}</time><strong>${escapeHtml(item.title)}</strong>${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ""}<span class="timeline-action">원본 로그 보기</span></button>${item.linkedIncidentId ? `<button class="timeline-alert-link" type="button" data-linked-incident="${escapeHtml(item.linkedIncidentId)}">연결 Alert 보기</button>` : ""}</div></div>`).join("")}</div>` : `<p>표시할 관련 로그가 없습니다.</p>`;
+  $("#drawerId").textContent = incident.id;
+  $("#drawerTitle").textContent = incident.title;
+  $("#drawerContent").innerHTML = `<section class="incident-hero"><div class="incident-hero-top"><div>${badge(incident.ai_verdict)}<h3>${escapeHtml(incident.summary)}</h3><p>${escapeHtml(incident.investigation)}</p></div><div class="risk-score"><strong>${incident.risk_score}</strong><span>RISK SCORE</span></div></div><div class="incident-meta"><div><span>평가 세트</span><strong>SET01</strong></div><div><span>호스트</span><strong>${escapeHtml(incident.host)}</strong></div><div><span>발생 시각</span><strong>${formatDate(incident.timestamp, true)}</strong></div><div><span>분석 상태</span><strong>분석 완료</strong></div></div><div class="incident-report-action"><button id="downloadReport" class="report-button" type="button"><svg><use href="#i-download"/></svg>HTML 보고서 내보내기</button></div></section><section class="detail-section"><h4><svg><use href="#i-rule"/></svg>탐지 정보</h4><div class="rule-list">${rules}</div><div class="tag-list" style="margin-top:12px">${techniques}</div><p class="muted">${incident.alert_count > 1 ? `동일 사건으로 묶인 Alert ${incident.alert_count}개` : "단일 Alert 사건"} · ${escapeHtml(incident.source)}</p></section><section class="detail-section"><h4><svg><use href="#i-clock"/></svg>관련 로그 타임라인</h4><p class="section-description">사건 분석에 사용된 증거 로그입니다. 각 항목이 별도의 악성 판정을 의미하지는 않습니다.</p>${timelineHtml}</section>${listSection("확인된 근거", "i-check", incident.findings)}${listSection("분석 한계", "i-alert", incident.limitations, "warning")}${listSection("권고 대응", "i-shield", incident.recommendations)}<section class="detail-section"><h4><svg><use href="#i-user"/></svg>담당자 검토</h4><form id="reviewForm" class="review-form"><label>처리 상태<select name="workflow_status"><option value="new">신규</option><option value="triage">검토 중</option><option value="escalated">에스컬레이션</option><option value="resolved">처리 완료</option></select></label><label>최종 판정<select name="analyst_verdict"><option value="unreviewed">미검토</option><option value="true_positive">악성</option><option value="false_positive">정상</option><option value="inconclusive">판단 보류</option></select></label><label>담당자<input name="assignee" maxlength="100" value="${escapeHtml(incident.assignee)}" placeholder="담당자 이름"></label><label class="full">분석 메모<textarea name="note" maxlength="5000" placeholder="조치 내용과 판단 근거를 기록하세요.">${escapeHtml(incident.note)}</textarea></label><div class="review-actions"><button class="primary-button" type="submit">검토 저장</button></div></form></section>${rawAlertSection(incident)}`;
+  const form = $("#reviewForm");
+  form.workflow_status.value = incident.workflow_status;
+  form.analyst_verdict.value = incident.analyst_verdict;
+  form.addEventListener("submit", saveReview);
+  $("#downloadReport").addEventListener("click", () => downloadReport(incident));
+  $$('[data-evidence-index]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => openEvidenceLog(incident, timeline[Number(button.dataset.evidenceIndex)])));
+  $$('[data-linked-incident]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => openIncident(button.dataset.linkedIncident)));
+  $("#copyAlertJson").addEventListener("click", () => copyJson(incident.raw_alert || {}));
 }
 
 function openIncident(id) {
-  const item = state.data.incidents.find((incident) => incident.id === id);
-  if (!item) return;
-  state.selected = item;
-  $("#drawerId").textContent = item.id;
-  $("#drawerTitle").textContent = item.title;
-  const timeline = item.timeline.map((event, index) => {
-    const linked = linkedIncidentForEvidence(item, event);
-    return `<div class="timeline-item"><span class="timeline-dot"></span><div class="timeline-card-wrap"><button class="timeline-card timeline-log-link" type="button" data-evidence-index="${index}"><time>${escapeHtml(formatUtc(event.timestamp, true))} UTC · Event ${escapeHtml(event.event_code)}</time><strong>${escapeHtml(event.title)}</strong><small>${escapeHtml(event.detail)}</small><span class="timeline-action">증거 로그 보기</span></button>${linked ? `<button class="timeline-alert-link" type="button" data-linked-incident="${escapeHtml(linked.id)}">연결 Alert 보기</button>` : ""}</div></div>`;
-  }).join("");
-  $("#drawerContent").innerHTML = `
-    <section class="incident-hero">
-      <div class="incident-hero-top"><div>${badge(item.verdict)}<h3>${escapeHtml(item.summary)}</h3><p>Sigma Alert ${item.alert_count}개와 정적 증거 타임라인을 바탕으로 구성된 SET01 조사 결과입니다.</p></div><div class="risk"><span><strong>${item.risk_score}</strong><small>RISK SCORE</small></span></div></div>
-      <div class="incident-meta"><div><span>호스트</span><strong>${escapeHtml(item.host)}</strong></div><div><span>발생 시각</span><strong>${escapeHtml(formatUtc(item.timestamp, true))} UTC</strong></div><div><span>원본 Alert</span><strong>${item.alert_count}개</strong></div></div>
-    </section>
-    <section class="detail-section"><h3>탐지 정보</h3><div class="tag-list">${[...item.rules, ...item.techniques].map((value) => `<span class="tag">${escapeHtml(value)}</span>`).join("")}</div></section>
-    <section class="detail-section"><h3>관련 로그 타임라인</h3><p class="timeline-notice">사건 분석에 사용된 증거 로그입니다. 각 항목이 별도의 악성 판정을 의미하지는 않습니다.</p><div class="timeline">${timeline}</div></section>
-    ${listSection("확인된 근거", item.findings)}
-    ${listSection("분석 한계", item.limitations)}
-    ${listSection("권고 대응", item.recommendations)}
-    ${reviewSection(item)}
-    ${rawAlertSection(item)}`;
-  $("#downloadReport").onclick = () => downloadReport(item);
-  $("#reviewForm").addEventListener("submit", (event) => saveReview(event, item));
-  $$('[data-evidence-index]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => {
-    openEvidenceItem(item, Number(button.dataset.evidenceIndex));
-  }));
-  $$('[data-linked-incident]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => {
-    openIncident(button.dataset.linkedIncident);
-  }));
-  $$('[data-copy-alert]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => {
-    copyJson(item.raw_alerts[Number(button.dataset.copyAlert)]);
-  }));
+  const incident = state.incidents.find((item) => item.id === id);
+  if (!incident) return;
+  state.selected = incident;
+  renderDrawer(incident);
   $("#drawerBackdrop").classList.remove("hidden");
-  $("#incidentDrawer").classList.remove("hidden");
+  $("#incidentDrawer").classList.add("open");
   $("#incidentDrawer").setAttribute("aria-hidden", "false");
-  document.body.style.overflow = "hidden";
 }
 
 function closeDrawer() {
-  $("#drawerBackdrop").classList.add("hidden");
-  $("#incidentDrawer").classList.add("hidden");
+  $("#incidentDrawer").classList.remove("open");
   $("#incidentDrawer").setAttribute("aria-hidden", "true");
-  document.body.style.overflow = "";
+  setTimeout(() => $("#drawerBackdrop").classList.add("hidden"), 260);
   state.selected = null;
 }
 
-function reportList(title, values) {
-  return `<section><h2>${escapeHtml(title)}</h2><ul>${values.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>`;
+function saveReview(event) {
+  event.preventDefault();
+  if (!state.selected) return;
+  const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+  values.updated_at = new Date().toISOString();
+  const reviews = storedReviews();
+  reviews[state.selected.id] = values;
+  localStorage.setItem(REVIEW_STORAGE_KEY, JSON.stringify(reviews));
+  Object.assign(state.selected, reviewFor(state.selected.id));
+  renderIncidentList();
+  renderOverview();
+  toast("담당자 검토 내용을 이 브라우저에 저장했습니다.");
+}
+
+async function copyJson(value) {
+  try { await navigator.clipboard.writeText(JSON.stringify(value, null, 2)); toast("원본 Alert JSON을 복사했습니다."); }
+  catch (_) { toast("브라우저에서 클립보드 접근을 허용해 주세요.", true); }
+}
+
+function evidenceLogs() {
+  return state.incidents.flatMap((incident) => incident.evidence.map((event, index) => {
+    const rawAlert = incident.raw_alerts.find((alert) => alert.event?.timestamp === event.timestamp && String(alert.event?.fields?.["event.code"] || "") === event.event_code);
+    const fields = rawAlert?.event?.fields || {};
+    return { id: rawAlert?.event?.id || `${incident.id}-${index + 1}`, index: rawAlert?.event?.index || incident.index, timestamp: event.timestamp, host: incident.host, event_code: event.event_code, channel: fields["winlog.channel"] || "Windows Event Log", action: event.title, process: { name: event.title, executable: "", command_line: event.detail }, message: fields.message || event.detail, raw: rawAlert?.event || { "@timestamp": event.timestamp, host: { name: incident.host }, event: { code: event.event_code, action: event.title }, message: event.detail } };
+  })).sort((left, right) => new Date(right.timestamp) - new Date(left.timestamp));
+}
+
+function selectedTimeMode() { return $('input[name="time_mode"]:checked')?.value || "range"; }
+
+function setTimeMode(mode) {
+  $$(".time-mode").forEach((item) => item.classList.toggle("active", item.querySelector("input").value === mode));
+  $$(".mode-fields").forEach((item) => item.classList.toggle("active", item.dataset.timeFields === mode));
+  $("#liveState").classList.toggle("hidden", mode !== "realtime");
+}
+
+function logWindow() {
+  const mode = selectedTimeMode();
+  let start;
+  let end;
+  if (mode === "realtime") {
+    end = new Date(state.data.meta.end);
+    start = new Date(end.getTime() - 3600000);
+  } else if (mode === "duration") {
+    start = utcInputToDate($("#durationStart").value) || new Date(state.data.meta.start);
+    const amount = Math.max(1, Number($("#durationAmount").value || 30));
+    end = new Date(start.getTime() + amount * ($("#durationUnit").value === "hours" ? 3600000 : 60000));
+  } else {
+    start = utcInputToDate($("#rangeStart").value) || new Date(state.data.meta.start);
+    end = utcInputToDate($("#rangeEnd").value) || new Date(state.data.meta.end);
+  }
+  return { start, end };
+}
+
+function renderLogs() {
+  const { start, end } = logWindow();
+  const host = $("#logHost").value;
+  const eventCode = $("#logEventCode").value.trim();
+  const keyword = $("#logKeyword").value.trim().toLowerCase();
+  const size = Number($("#logSize").value || 100);
+  const all = evidenceLogs().filter((item) => {
+    const timestamp = new Date(item.timestamp);
+    const text = `${item.action} ${item.message} ${item.process?.name} ${item.process?.command_line}`.toLowerCase();
+    return timestamp >= start && timestamp <= end && (!host || item.host === host) && (!eventCode || String(item.event_code) === eventCode) && (!keyword || text.includes(keyword));
+  });
+  const events = all.slice(0, size);
+  $("#logTotal").textContent = all.length.toLocaleString("ko-KR");
+  $("#logReturned").textContent = events.length.toLocaleString("ko-KR");
+  $("#logTook").textContent = "0";
+  $("#logQueryRange").textContent = `SET01 · ${formatUtc(start)} ~ ${formatUtc(end)} · UTC`;
+  const body = $("#logTable");
+  if (!events.length) { body.innerHTML = `<tr><td colspan="7"><div class="empty-state">선택한 시간과 조건에 맞는 로그가 없습니다.</div></td></tr>`; state.pendingLogTarget = null; return; }
+  let targetIndex = -1;
+  if (state.pendingLogTarget) targetIndex = events.findIndex((item) => item.host === state.pendingLogTarget.host && String(item.event_code) === String(state.pendingLogTarget.eventCode) && item.timestamp === state.pendingLogTarget.timestamp);
+  body.innerHTML = events.map((item, index) => `<tr class="log-row${index === targetIndex ? " evidence-target" : ""}" data-log-row="${index}"><td class="log-time">${escapeHtml(formatUtc(item.timestamp))}</td><td class="host-cell">${escapeHtml(item.host)}</td><td><span class="event-code">${escapeHtml(item.event_code)}</span></td><td class="log-channel">${escapeHtml(item.channel)}</td><td><div class="log-event"><strong>${escapeHtml(item.process.name)}</strong><small>${escapeHtml(item.action)}</small></div></td><td><p class="log-message">${escapeHtml(item.process.command_line || item.message)}</p></td><td><button class="row-button" type="button" aria-label="원본 로그 보기"><svg><use href="#i-chevron"/></svg></button></td></tr><tr class="log-raw-row hidden" data-log-detail="${index}"><td colspan="7"><div class="log-raw-head"><span>${escapeHtml(item.index)} · ${escapeHtml(item.id)}</span><button type="button" class="small-action copy-log" data-copy-log="${index}">JSON 복사</button></div><pre class="raw-event">${escapeHtml(JSON.stringify(item.raw, null, 2))}</pre></td></tr>`).join("");
+  $$('tr[data-log-row]', body).forEach((row) => row.addEventListener("click", () => { const detail = $(`tr[data-log-detail="${row.dataset.logRow}"]`, body); detail.classList.toggle("hidden"); row.classList.toggle("expanded", !detail.classList.contains("hidden")); }));
+  $$(".copy-log", body).forEach((button) => button.addEventListener("click", (event) => { event.stopPropagation(); copyJson(events[Number(button.dataset.copyLog)].raw); }));
+  if (targetIndex >= 0) {
+    const row = $(`tr[data-log-row="${targetIndex}"]`, body);
+    const detail = $(`tr[data-log-detail="${targetIndex}"]`, body);
+    row.classList.add("expanded");
+    detail.classList.remove("hidden");
+    requestAnimationFrame(() => row.scrollIntoView({ behavior: "smooth", block: "center" }));
+    toast("선택한 증거 로그의 원본 이벤트로 이동했습니다.");
+  }
+  state.pendingLogTarget = null;
+}
+
+function openEvidenceLog(incident, item) {
+  closeDrawer();
+  showView("logs");
+  const timestamp = new Date(item.timestamp);
+  $('input[name="time_mode"][value="range"]').checked = true;
+  setTimeMode("range");
+  $("#rangeStart").value = isoToUtcInput(new Date(timestamp.getTime() - 1000));
+  $("#rangeEnd").value = isoToUtcInput(new Date(timestamp.getTime() + 2000));
+  $("#logHost").value = incident.host;
+  $("#logEventCode").value = item.code;
+  $("#logKeyword").value = "";
+  state.pendingLogTarget = { timestamp: item.timestamp, host: incident.host, eventCode: item.code };
+  renderLogs();
+}
+
+function updateTrendTimeFields() {
+  const mode = $("#trendMode").value;
+  const needsForm = mode === "range" || mode === "duration";
+  $("#trendTimeForm").classList.toggle("hidden", !needsForm);
+  $$(".trend-mode-fields").forEach((item) => item.classList.toggle("active", item.dataset.trendFields === mode));
+  if (!needsForm) renderOverview();
+}
+
+function showView(name) {
+  state.view = name;
+  $$(".view").forEach((view) => view.classList.toggle("active", view.id === `${name}View`));
+  $$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === name));
+  if (name === "incidents") renderIncidentList();
+  if (name === "logs") renderLogs();
+  if (window.innerWidth <= 820) $(".sidebar").classList.remove("open");
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function reportHtml(item) {
-  const timeline = item.timeline.map((event) => `<li><time>${escapeHtml(formatUtc(event.timestamp, true))} UTC · Event ${escapeHtml(event.event_code)}</time><strong>${escapeHtml(event.title)}</strong><p>${escapeHtml(event.detail)}</p></li>`).join("");
-  const review = incidentReview(item.id);
-  const reviewHtml = review.updated_at ? `<section><h2>담당자 검토</h2><dl><dt>처리 상태</dt><dd>${escapeHtml(review.workflow_status)}</dd><dt>최종 판정</dt><dd>${escapeHtml(review.analyst_verdict)}</dd><dt>담당자</dt><dd>${escapeHtml(review.assignee || "미지정")}</dd><dt>분석 메모</dt><dd>${escapeHtml(review.note || "없음")}</dd></dl></section>` : "";
-  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(item.id)} IRIS 보고서</title><style>body{margin:0;background:#eef2f2;color:#182328;font-family:Arial,sans-serif;line-height:1.7}main{width:min(980px,calc(100% - 32px));margin:30px auto;padding:42px;background:white;border:1px solid #d9e2e3}header{padding-bottom:22px;border-bottom:2px solid #173e42}h1{margin:0 0 12px;font-size:28px}h2{margin:36px 0 14px;padding-bottom:8px;border-bottom:1px solid #dde4e5;font-size:18px}.meta{color:#63747b;font-size:13px}.verdict{display:inline-block;margin-top:14px;padding:5px 10px;color:#9f2f39;background:#f7e8ea;border-radius:99px;font-weight:bold}ul{padding-left:22px}.timeline{display:grid;gap:10px;list-style:none;padding:0}.timeline li{padding:14px;background:#f6f8f8;border:1px solid #e0e7e8}.timeline time,.timeline strong{display:block}.timeline time{color:#718087;font-family:Consolas,monospace;font-size:12px}.timeline strong{margin-top:5px}.timeline p{margin:5px 0 0;color:#52636a}dl{display:grid;grid-template-columns:130px 1fr;gap:8px 14px}dt{color:#718087}dd{margin:0}footer{margin-top:36px;padding-top:14px;border-top:1px solid #dde4e5;color:#718087;font-size:12px}@media(max-width:650px){main{width:100%;margin:0;padding:26px 18px;border:0}}</style></head><body><main><header><h1>${escapeHtml(item.title)}</h1><div class="meta">${escapeHtml(item.id)} · ${escapeHtml(item.host)} · ${escapeHtml(formatUtc(item.timestamp, true))} UTC</div><span class="verdict">AI 악성 판정 · Risk ${item.risk_score}</span></header><section><h2>요약</h2><p>${escapeHtml(item.summary)}</p></section><section><h2>관련 로그 타임라인</h2><ol class="timeline">${timeline}</ol></section>${reportList("확인된 근거", item.findings)}${reportList("분석 한계", item.limitations)}${reportList("권고 대응", item.recommendations)}${reviewHtml}<footer>IRIS static demo · SET01 · DEDALE dataset 기반 비식별 예시</footer></main></body></html>`;
+  const timeline = item.evidence.map((event) => `<li><time>${escapeHtml(formatUtc(event.timestamp, true))} UTC · Event ${escapeHtml(event.event_code)}</time><strong>${escapeHtml(event.title)}</strong><p>${escapeHtml(event.detail)}</p></li>`).join("");
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(item.id)} IRIS 보고서</title><style>body{margin:0;background:#eef2f2;color:#182328;font-family:Arial,sans-serif;line-height:1.7}main{width:min(980px,calc(100% - 32px));margin:30px auto;padding:42px;background:white;border:1px solid #d9e2e3}h1{font-size:28px}h2{margin-top:36px;border-bottom:1px solid #dde4e5}.meta{color:#63747b}.timeline{display:grid;gap:10px;list-style:none;padding:0}.timeline li{padding:14px;background:#f6f8f8}</style></head><body><main><h1>${escapeHtml(item.title)}</h1><div class="meta">${escapeHtml(item.id)} · ${escapeHtml(item.host)} · ${escapeHtml(formatUtc(item.timestamp, true))} UTC</div><h2>요약</h2><p>${escapeHtml(item.summary)}</p><h2>관련 로그 타임라인</h2><ol class="timeline">${timeline}</ol></main></body></html>`;
 }
 
 function downloadReport(item) {
@@ -308,28 +380,34 @@ function downloadReport(item) {
   toast("HTML 보고서를 생성했습니다.");
 }
 
-function toast(message) {
-  const element = $("#toast");
-  element.textContent = message;
-  element.classList.remove("hidden");
-  clearTimeout(element._timer);
-  element._timer = setTimeout(() => element.classList.add("hidden"), 2600);
+function initializeInputs() {
+  const start = state.data.meta.start;
+  const end = state.data.meta.end;
+  ["#trendRangeStart", "#trendDurationStart", "#rangeStart", "#durationStart"].forEach((selector) => $(selector).value = isoToUtcInput(start));
+  $("#trendRangeEnd").value = isoToUtcInput(end);
+  $("#rangeEnd").value = isoToUtcInput(end);
+  $("#logAvailableRange").textContent = `${formatUtc(start, false)} ~ ${formatUtc(end, false)}`;
+  const hosts = [...new Set(state.incidents.map((item) => item.host))];
+  $("#logHost").innerHTML = `<option value="">전체 호스트</option>${hosts.map((host) => `<option value="${escapeHtml(host)}">${escapeHtml(host)}</option>`).join("")}`;
+  updateTrendTimeFields();
+  setTimeMode("range");
 }
 
 function bindEvents() {
-  $$("[data-view]").forEach((element) => element.addEventListener("click", () => showView(element.dataset.view)));
-  $("#alertSearch").addEventListener("input", renderIncidents);
-  $("#severityFilter").addEventListener("change", renderIncidents);
-  $("#evidenceSearch").addEventListener("input", renderEvidence);
-  $("#globalSearch").addEventListener("input", (event) => {
-    $("#alertSearch").value = event.target.value;
-    showView("alerts");
-  });
-  $("#menuButton").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
-  $("#drawerClose").addEventListener("click", closeDrawer);
+  $("#refreshButton").addEventListener("click", () => { renderOverview(); renderIncidentList(); if (state.view === "logs") renderLogs(); $("#lastUpdated").textContent = "방금 전 업데이트"; });
+  $("#mobileMenu").addEventListener("click", () => $(".sidebar").classList.toggle("open"));
+  $$("[data-view], [data-view-link]").forEach((element) => element.addEventListener("click", () => showView(element.dataset.view || element.dataset.viewLink)));
+  ["#incidentSearch", "#incidentDatasetFilter", "#verdictFilter", "#severityFilter", "#workflowFilter"].forEach((selector) => $(selector).addEventListener(selector.includes("Search") ? "input" : "change", renderIncidentList));
+  $("#globalSearch").addEventListener("input", (event) => { $("#incidentSearch").value = event.target.value; if (event.target.value) showView("incidents"); renderIncidentList(); });
+  $$("input[name=time_mode]").forEach((input) => input.addEventListener("change", () => setTimeMode(input.value)));
+  $("#trendMode").addEventListener("change", updateTrendTimeFields);
+  $("#trendTimeForm").addEventListener("submit", (event) => { event.preventDefault(); renderOverview(); });
+  $("#logSearchForm").addEventListener("submit", (event) => { event.preventDefault(); renderLogs(); });
+  $("#closeDrawer").addEventListener("click", closeDrawer);
   $("#drawerBackdrop").addEventListener("click", closeDrawer);
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeDrawer(); });
-  window.addEventListener("hashchange", () => showView(location.hash.slice(1), false));
+  $("#userMenu").addEventListener("click", () => $("#logoutButton").classList.toggle("hidden"));
+  $("#logoutButton").addEventListener("click", () => toast("공개 화면에서는 별도 로그아웃이 필요하지 않습니다."));
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeDrawer(); if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) { event.preventDefault(); $("#globalSearch").focus(); } });
 }
 
 async function initialize() {
@@ -338,14 +416,16 @@ async function initialize() {
     const response = await fetch("data/set01.json", { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     state.data = await response.json();
+    state.incidents = state.data.incidents.map(normalizeIncident);
+    populateDatasetSelectors();
+    initializeInputs();
     renderOverview();
-    renderIncidents();
-    renderEvidence();
-    showView(location.hash.slice(1) || "overview", false);
+    renderIncidentList();
+    renderLogs();
+    $("#lastUpdated").textContent = "방금 전 업데이트";
   } catch (error) {
-    document.querySelector("main").innerHTML = `<div class="empty-state">정적 데모 데이터를 불러오지 못했습니다: ${escapeHtml(error.message)}</div>`;
+    toast(`데이터를 불러오지 못했습니다: ${error.message}`, true);
   }
 }
 
 document.addEventListener("DOMContentLoaded", initialize);
-
