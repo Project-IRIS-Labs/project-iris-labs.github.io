@@ -1,6 +1,6 @@
 "use strict";
 
-const state = { data: null, view: "overview", selected: null };
+const state = { data: null, view: "overview", selected: null, evidenceTarget: null };
 const REVIEW_STORAGE_KEY = "iris-static-demo-reviews-v1";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -78,8 +78,9 @@ function renderIncidents() {
 }
 
 function evidenceItems() {
-  return state.data.incidents.flatMap((incident) => incident.timeline.map((event) => ({
+  return state.data.incidents.flatMap((incident) => incident.timeline.map((event, index) => ({
     ...event,
+    evidence_key: `${incident.id}:${index}`,
     incident_id: incident.id,
     host: incident.host,
   }))).sort((left, right) => new Date(left.timestamp) - new Date(right.timestamp));
@@ -87,10 +88,32 @@ function evidenceItems() {
 
 function renderEvidence() {
   const query = $("#evidenceSearch").value.trim().toLowerCase();
-  const filtered = evidenceItems().filter((item) => `${item.event_code} ${item.title} ${item.detail} ${item.incident_id}`.toLowerCase().includes(query));
+  const filtered = evidenceItems().filter((item) => `${item.timestamp} ${item.event_code} ${item.title} ${item.detail} ${item.incident_id}`.toLowerCase().includes(query));
   $("#evidenceCount").textContent = `${filtered.length}개 이벤트`;
-  $("#evidenceList").innerHTML = filtered.length ? filtered.map((item) => `<button class="evidence-row" type="button" data-incident="${escapeHtml(item.incident_id)}"><time class="evidence-time">${escapeHtml(formatUtc(item.timestamp, true))} UTC</time><span class="event-code">Event ${escapeHtml(item.event_code)}</span><span class="evidence-detail"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></span></button>`).join("") : `<div class="empty-state">조건에 맞는 증거 이벤트가 없습니다.</div>`;
+  $("#evidenceList").innerHTML = filtered.length ? filtered.map((item) => `<button class="evidence-row${item.evidence_key === state.evidenceTarget ? " evidence-target" : ""}" type="button" data-incident="${escapeHtml(item.incident_id)}" data-evidence-key="${escapeHtml(item.evidence_key)}"><time class="evidence-time">${escapeHtml(formatUtc(item.timestamp, true))} UTC</time><span class="event-code">Event ${escapeHtml(item.event_code)}</span><span class="evidence-detail"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></span></button>`).join("") : `<div class="empty-state">조건에 맞는 증거 이벤트가 없습니다.</div>`;
   bindIncidentRows($("#evidenceList"));
+  if (state.evidenceTarget) {
+    const target = $(`[data-evidence-key="${state.evidenceTarget}"]`, $("#evidenceList"));
+    if (target) requestAnimationFrame(() => target.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }
+}
+
+function linkedIncidentForEvidence(current, event) {
+  return state.data.incidents.find((candidate) => candidate.id !== current.id && candidate.raw_alerts.some((alert) => {
+    const source = alert.event || {};
+    const fields = source.fields || {};
+    return source.timestamp === event.timestamp
+      && source.host === current.host
+      && String(fields["event.code"] || "") === String(event.event_code || "");
+  }));
+}
+
+function openEvidenceItem(incident, index) {
+  state.evidenceTarget = `${incident.id}:${index}`;
+  $("#evidenceSearch").value = "";
+  closeDrawer();
+  showView("evidence");
+  toast("선택한 사건 증거 로그로 이동했습니다.");
 }
 
 function showView(name, updateHash = true) {
@@ -220,14 +243,17 @@ function openIncident(id) {
   state.selected = item;
   $("#drawerId").textContent = item.id;
   $("#drawerTitle").textContent = item.title;
-  const timeline = item.timeline.map((event) => `<div class="timeline-item"><span class="timeline-dot"></span><div class="timeline-card"><time>${escapeHtml(formatUtc(event.timestamp, true))} UTC · Event ${escapeHtml(event.event_code)}</time><strong>${escapeHtml(event.title)}</strong><small>${escapeHtml(event.detail)}</small></div></div>`).join("");
+  const timeline = item.timeline.map((event, index) => {
+    const linked = linkedIncidentForEvidence(item, event);
+    return `<div class="timeline-item"><span class="timeline-dot"></span><div class="timeline-card-wrap"><button class="timeline-card timeline-log-link" type="button" data-evidence-index="${index}"><time>${escapeHtml(formatUtc(event.timestamp, true))} UTC · Event ${escapeHtml(event.event_code)}</time><strong>${escapeHtml(event.title)}</strong><small>${escapeHtml(event.detail)}</small><span class="timeline-action">증거 로그 보기</span></button>${linked ? `<button class="timeline-alert-link" type="button" data-linked-incident="${escapeHtml(linked.id)}">연결 Alert 보기</button>` : ""}</div></div>`;
+  }).join("");
   $("#drawerContent").innerHTML = `
     <section class="incident-hero">
       <div class="incident-hero-top"><div>${badge(item.verdict)}<h3>${escapeHtml(item.summary)}</h3><p>Sigma Alert ${item.alert_count}개와 정적 증거 타임라인을 바탕으로 구성된 SET01 조사 결과입니다.</p></div><div class="risk"><span><strong>${item.risk_score}</strong><small>RISK SCORE</small></span></div></div>
       <div class="incident-meta"><div><span>호스트</span><strong>${escapeHtml(item.host)}</strong></div><div><span>발생 시각</span><strong>${escapeHtml(formatUtc(item.timestamp, true))} UTC</strong></div><div><span>원본 Alert</span><strong>${item.alert_count}개</strong></div></div>
     </section>
     <section class="detail-section"><h3>탐지 정보</h3><div class="tag-list">${[...item.rules, ...item.techniques].map((value) => `<span class="tag">${escapeHtml(value)}</span>`).join("")}</div></section>
-    <section class="detail-section"><h3>관련 로그 타임라인</h3><div class="timeline">${timeline}</div></section>
+    <section class="detail-section"><h3>관련 로그 타임라인</h3><p class="timeline-notice">사건 분석에 사용된 증거 로그입니다. 각 항목이 별도의 악성 판정을 의미하지는 않습니다.</p><div class="timeline">${timeline}</div></section>
     ${listSection("확인된 근거", item.findings)}
     ${listSection("분석 한계", item.limitations)}
     ${listSection("권고 대응", item.recommendations)}
@@ -235,6 +261,12 @@ function openIncident(id) {
     ${rawAlertSection(item)}`;
   $("#downloadReport").onclick = () => downloadReport(item);
   $("#reviewForm").addEventListener("submit", (event) => saveReview(event, item));
+  $$('[data-evidence-index]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => {
+    openEvidenceItem(item, Number(button.dataset.evidenceIndex));
+  }));
+  $$('[data-linked-incident]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => {
+    openIncident(button.dataset.linkedIncident);
+  }));
   $$('[data-copy-alert]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => {
     copyJson(item.raw_alerts[Number(button.dataset.copyAlert)]);
   }));

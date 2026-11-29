@@ -161,6 +161,7 @@ tbody tr[data-incident]:hover { background: #f7faf9; }
 .evidence-detail strong, .evidence-detail small { display: block; }
 .evidence-detail strong { font-size: .82rem; }
 .evidence-detail small { margin-top: 5px; color: var(--muted); font-size: .74rem; line-height: 1.5; }
+.evidence-row.evidence-target { position: relative; background: #edf8f6; box-shadow: inset 4px 0 0 var(--teal); }
 
 .architecture { display: grid; grid-template-columns: 1fr 44px 1fr 44px 1fr; padding: 28px; align-items: center; }
 .architecture > i { height: 1px; background: var(--line-strong); }
@@ -211,6 +212,7 @@ tbody tr[data-incident]:hover { background: #f7faf9; }
 .timeline-card time { color: var(--subtle); font-family: Consolas, monospace; font-size: .65rem; }
 .timeline-card strong { margin: 5px 0; font-size: .78rem; }
 .timeline-card small { color: var(--muted); font-size: .72rem; line-height: 1.5; }
+.timeline-notice { margin: -6px 0 16px; color: var(--subtle); font-size: .74rem; line-height: 1.55; }.timeline-card-wrap { display: grid; gap: 7px; }.timeline-log-link { width: 100%; color: inherit; text-align: left; transition: border-color .18s, background .18s, box-shadow .18s; }.timeline-log-link:hover, .timeline-log-link:focus-visible { border-color: #8bb9b4; outline: 0; background: #f1f8f7; box-shadow: 0 6px 18px rgba(29, 85, 81, .08); }.timeline-action { display: block; margin-top: 9px; color: var(--teal); font-size: .68rem; font-weight: 800; }.timeline-alert-link { width: max-content; padding: 6px 9px; color: #80501a; border: 1px solid #ead2ad; border-radius: 7px; background: #fff8ed; font-size: .66rem; font-weight: 800; }.timeline-alert-link:hover, .timeline-alert-link:focus-visible { border-color: #d2a363; outline: 0; background: #fff2dd; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 7px; }
 .tag { padding: 6px 9px; color: #3e5d5b; border: 1px solid #cfe0de; border-radius: 8px; background: #f3f8f7; font-size: .68rem; font-weight: 750; }
 .section-title-row { display: flex; margin-bottom: 18px; align-items: flex-start; justify-content: space-between; gap: 18px; }
