@@ -36,9 +36,9 @@ python -m http.server 8888
 https://project-iris-labs.github.io/?demo=1
 ```
 
-기본값은 Alert 화면 진입 8초 후 신규 Alert가 나타나고, 5초 동안 분석 중 상태를 거쳐 사건 보고서가 생성됩니다. 분석 중인 Alert를 열면 관련 로그 조회 과정을 확인할 수 있으며, 완료되면 같은 화면이 자동으로 보고서로 전환됩니다.
+기본값은 Alert 화면 진입 15초 후 신규 Alert가 나타나고, 10초 동안 분석 중 상태를 거쳐 사건 보고서가 생성됩니다. 분석 중인 Alert를 열면 관련 로그 조회 과정을 확인할 수 있으며, 완료되면 같은 화면이 자동으로 보고서로 전환됩니다.
 
-촬영 시각을 고정하려면 KST 기준 ISO 8601 시각을 `start`에 지정합니다. `+` 기호는 `%2B`로 입력합니다.
+촬영 기준 시각을 고정하려면 KST 기준 ISO 8601 시각을 `start`에 지정합니다. 지정한 시각으로부터 15초 후 Alert가 나타나며, Alert 수신 10초 후 AI 분석 보고서가 완성됩니다. `+` 기호는 `%2B`로 입력합니다.
 
 ```text
 https://project-iris-labs.github.io/?demo=1&start=2026-12-01T14:00:00%2B09:00
@@ -47,7 +47,7 @@ https://project-iris-labs.github.io/?demo=1&start=2026-12-01T14:00:00%2B09:00
 대기 시간과 분석 시간은 초 단위로 조정할 수 있습니다.
 
 ```text
-https://project-iris-labs.github.io/?demo=1&delay=12&analysis=6
+https://project-iris-labs.github.io/?demo=1&delay=20&analysis=12
 ```
 
 운영용 탐지·조사 코드는 [IRIS](https://github.com/Project-IRIS-Labs/IRIS) 저장소에서 관리합니다.

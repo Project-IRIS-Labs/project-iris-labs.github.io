@@ -149,12 +149,16 @@ function configureDemo(incidents) {
     return;
   }
   const template = incidents.find((item) => item.id === DEMO_INCIDENT_ID) || incidents[0];
-  const startAt = parseDemoStart(params.get("start"));
+  const baseAt = parseDemoStart(params.get("start"));
+  const delayMs = demoNumber(params, "delay", 15, 1, 120) * 1000;
+  const analysisMs = demoNumber(params, "analysis", 10, 2, 60) * 1000;
+  const startAt = baseAt ? new Date(baseAt.getTime() + delayMs) : null;
   state.demo = {
     template,
+    baseAt,
     startAt,
-    delayMs: demoNumber(params, "delay", 8, 1, 120) * 1000,
-    analysisMs: demoNumber(params, "analysis", 5, 2, 60) * 1000,
+    delayMs,
+    analysisMs,
     stage: "waiting",
     timer: null,
   };
@@ -229,7 +233,8 @@ function scheduleDemo() {
 
 function armDemoFromAlertView() {
   if (!state.demo || state.demo.startAt) return;
-  state.demo.startAt = new Date(Date.now() + state.demo.delayMs);
+  state.demo.baseAt = new Date();
+  state.demo.startAt = new Date(state.demo.baseAt.getTime() + state.demo.delayMs);
   state.demo.finalIncident = shiftedDemoIncident(state.demo.template, state.demo.startAt);
   scheduleDemo();
 }
