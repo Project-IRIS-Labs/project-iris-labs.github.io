@@ -280,11 +280,11 @@ function renderSeverity(items) {
 }
 
 function incidentRow(item, compact = false) {
-  const arrival = item.demo_new ? `<span class="arrival-label">방금 수신</span>` : "";
   const cells = compact
-    ? `<td><div class="incident-name"><strong>${escapeHtml(item.title)}${arrival}</strong><small>${escapeHtml(item.id)} · Alert ${item.alert_count}개</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.workflow_status)}</td>`
-    : `<td>${badge(item.severity)}</td><td><div class="incident-name"><strong>${escapeHtml(item.title)}${arrival}</strong><small>${escapeHtml(item.id)} · ${escapeHtml(item.source)}</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.analyst_verdict)}</td><td>${badge(item.workflow_status)}</td>`;
-  return `<tr class="${item.demo_new ? "demo-arrival" : ""}" data-incident-id="${escapeHtml(item.id)}">${cells}<td><button class="row-button" type="button" aria-label="사건 열기"><svg><use href="#i-chevron"/></svg></button></td></tr>`;
+    ? `<td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.id)} · Alert ${item.alert_count}개</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.workflow_status)}</td>`
+    : `<td>${badge(item.severity)}</td><td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.id)} · ${escapeHtml(item.source)}</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.analyst_verdict)}</td><td>${badge(item.workflow_status)}</td>`;
+  const rowClass = item.demo_new && item.demo_state === "analyzing" ? "demo-arrival" : "";
+  return `<tr class="${rowClass}" data-incident-id="${escapeHtml(item.id)}">${cells}<td><button class="row-button" type="button" aria-label="사건 열기"><svg><use href="#i-chevron"/></svg></button></td></tr>`;
 }
 
 function bindRows(root) {
