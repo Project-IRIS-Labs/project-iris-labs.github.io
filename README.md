@@ -28,6 +28,28 @@ python -m http.server 8888
 - 담당자 검토 내용은 브라우저 로컬 저장소에만 보관
 - 실제 Elasticsearch 및 AI 조사 서비스와 분리된 공개 제품 화면
 
+## 촬영용 실시간 데모
+
+일반 공개 화면은 기존과 동일하게 동작합니다. URL에 `demo=1`을 추가하면 Alert 화면에 진입한 뒤 신규 Alert 수신과 AI 조사 완료 과정을 재현할 수 있습니다.
+
+```text
+https://project-iris-labs.github.io/?demo=1
+```
+
+기본값은 Alert 화면 진입 8초 후 신규 Alert가 나타나고, 5초 동안 분석 중 상태를 거쳐 사건 보고서가 생성됩니다. 분석 중인 Alert를 열면 관련 로그 조회 과정을 확인할 수 있으며, 완료되면 같은 화면이 자동으로 보고서로 전환됩니다.
+
+촬영 시각을 고정하려면 KST 기준 ISO 8601 시각을 `start`에 지정합니다. `+` 기호는 `%2B`로 입력합니다.
+
+```text
+https://project-iris-labs.github.io/?demo=1&start=2026-12-01T14:00:00%2B09:00
+```
+
+대기 시간과 분석 시간은 초 단위로 조정할 수 있습니다.
+
+```text
+https://project-iris-labs.github.io/?demo=1&delay=12&analysis=6
+```
+
 운영용 탐지·조사 코드는 [IRIS](https://github.com/Project-IRIS-Labs/IRIS) 저장소에서 관리합니다.
 
 ## 배포

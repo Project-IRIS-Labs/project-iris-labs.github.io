@@ -1,7 +1,8 @@
 "use strict";
 
-const state = { data: null, incidents: [], selected: null, view: "overview", pendingLogTarget: null };
+const state = { data: null, incidents: [], selected: null, view: "overview", pendingLogTarget: null, demo: null };
 const REVIEW_STORAGE_KEY = "iris-analyst-reviews-v1";
+const DEMO_INCIDENT_ID = "INC-05AE314BD6";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -95,11 +96,142 @@ function normalizeIncident(item) {
   };
 }
 
+function demoNumber(params, name, fallback, minimum, maximum) {
+  const raw = params.get(name);
+  if (raw === null || raw === "") return fallback;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
+}
+
+function parseDemoStart(value) {
+  if (!value) return null;
+  const date = new Date(value.replace(" ", "+"));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function shiftedDemoIncident(template, startAt) {
+  const start = startAt.getTime();
+  const evidence = template.evidence.map((item, index) => ({ ...item, timestamp: new Date(start + index * 1500).toISOString() }));
+  const rawAlerts = template.raw_alerts.map((alert, index) => {
+    const code = String(alert.event?.fields?.["event.code"] || "");
+    const matchingEvidence = evidence.find((item) => item.event_code === code);
+    return { ...alert, event: { ...(alert.event || {}), timestamp: matchingEvidence?.timestamp || new Date(start + index * 1500).toISOString() } };
+  });
+  const primaryAlert = rawAlerts[0] || template.raw_alert;
+  return {
+    ...template,
+    timestamp: startAt.toISOString(),
+    event: rawEventSummary(primaryAlert),
+    raw_alert: primaryAlert,
+    raw_alerts: rawAlerts,
+    evidence,
+    demo_new: true,
+    demo_state: "complete",
+  };
+}
+
+function pendingDemoIncident(finalIncident) {
+  return {
+    ...finalIncident,
+    ai_verdict: "pending",
+    analysis_status: "running",
+    risk_score: 0,
+    summary: "신규 Alert의 관련 로그를 분석하고 있습니다",
+    investigation: "Elasticsearch에서 관련 프로세스, 파일 및 네트워크 이벤트를 조회하고 있습니다.",
+    demo_state: "analyzing",
+  };
+}
+
+function configureDemo(incidents) {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("demo") !== "1") {
+    state.incidents = incidents;
+    return;
+  }
+  const template = incidents.find((item) => item.id === DEMO_INCIDENT_ID) || incidents[0];
+  const startAt = parseDemoStart(params.get("start"));
+  state.demo = {
+    template,
+    startAt,
+    delayMs: demoNumber(params, "delay", 8, 1, 120) * 1000,
+    analysisMs: demoNumber(params, "analysis", 5, 2, 60) * 1000,
+    stage: "waiting",
+    timer: null,
+  };
+  state.incidents = incidents.filter((item) => item.id !== template.id);
+  if (!startAt) return;
+  const finalIncident = shiftedDemoIncident(template, startAt);
+  state.demo.finalIncident = finalIncident;
+  const elapsed = Date.now() - startAt.getTime();
+  if (elapsed >= state.demo.analysisMs) {
+    state.demo.stage = "complete";
+    state.incidents.push(finalIncident);
+  } else if (elapsed >= 0) {
+    state.demo.stage = "analyzing";
+    state.incidents.push(pendingDemoIncident(finalIncident));
+  }
+}
+
 function populateDatasetSelectors() {
   const option = `<option value="set01">Windows 엔드포인트 · ${state.incidents.length}건</option>`;
   $("#overviewDataset").innerHTML = option;
   $("#incidentDatasetFilter").innerHTML = `<option value="all">전체 환경</option>${option}`;
   $("#logDataset").innerHTML = option;
+}
+
+function refreshDemoScreens() {
+  populateDatasetSelectors();
+  renderOverview();
+  renderIncidentList();
+  if (state.view === "logs") renderLogs();
+  $("#lastUpdated").textContent = "방금 전 업데이트";
+}
+
+function completeDemoAnalysis(announce = true) {
+  if (!state.demo || state.demo.stage === "complete") return;
+  const current = state.incidents.find((item) => item.id === state.demo.template.id);
+  if (current) Object.assign(current, state.demo.finalIncident, { demo_state: "complete" });
+  else state.incidents.push(state.demo.finalIncident);
+  state.demo.stage = "complete";
+  refreshDemoScreens();
+  if (state.selected?.id === state.demo.template.id) {
+    state.selected = state.incidents.find((item) => item.id === state.demo.template.id);
+    renderDrawer(state.selected);
+  }
+  if (announce) toast("AI 조사가 완료되어 사건 보고서가 생성되었습니다.");
+}
+
+function injectDemoAlert(announce = true) {
+  if (!state.demo || state.demo.stage !== "waiting") return;
+  if (!state.demo.finalIncident) state.demo.finalIncident = shiftedDemoIncident(state.demo.template, state.demo.startAt);
+  state.incidents.push(pendingDemoIncident(state.demo.finalIncident));
+  state.demo.stage = "analyzing";
+  refreshDemoScreens();
+  if (announce) toast("새로운 Sigma Alert가 탐지되었습니다.");
+  clearTimeout(state.demo.timer);
+  state.demo.timer = setTimeout(() => completeDemoAnalysis(true), state.demo.analysisMs);
+}
+
+function scheduleDemo() {
+  if (!state.demo || !state.demo.startAt || state.demo.stage === "complete") return;
+  clearTimeout(state.demo.timer);
+  const elapsed = Date.now() - state.demo.startAt.getTime();
+  if (elapsed >= state.demo.analysisMs) {
+    completeDemoAnalysis(false);
+  } else if (elapsed >= 0) {
+    if (state.demo.stage === "waiting") injectDemoAlert(false);
+    clearTimeout(state.demo.timer);
+    state.demo.timer = setTimeout(() => completeDemoAnalysis(true), Math.max(0, state.demo.analysisMs - elapsed));
+  } else {
+    state.demo.timer = setTimeout(() => injectDemoAlert(true), Math.max(0, -elapsed));
+  }
+}
+
+function armDemoFromAlertView() {
+  if (!state.demo || state.demo.startAt) return;
+  state.demo.startAt = new Date(Date.now() + state.demo.delayMs);
+  state.demo.finalIncident = shiftedDemoIncident(state.demo.template, state.demo.startAt);
+  scheduleDemo();
 }
 
 function incidentWindow() {
@@ -148,10 +280,11 @@ function renderSeverity(items) {
 }
 
 function incidentRow(item, compact = false) {
+  const arrival = item.demo_new ? `<span class="arrival-label">방금 수신</span>` : "";
   const cells = compact
-    ? `<td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.id)} · Alert ${item.alert_count}개</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.workflow_status)}</td>`
-    : `<td>${badge(item.severity)}</td><td><div class="incident-name"><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.id)} · ${escapeHtml(item.source)}</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.analyst_verdict)}</td><td>${badge(item.workflow_status)}</td>`;
-  return `<tr data-incident-id="${escapeHtml(item.id)}">${cells}<td><button class="row-button" type="button" aria-label="사건 열기"><svg><use href="#i-chevron"/></svg></button></td></tr>`;
+    ? `<td><div class="incident-name"><strong>${escapeHtml(item.title)}${arrival}</strong><small>${escapeHtml(item.id)} · Alert ${item.alert_count}개</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.severity)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.workflow_status)}</td>`
+    : `<td>${badge(item.severity)}</td><td><div class="incident-name"><strong>${escapeHtml(item.title)}${arrival}</strong><small>${escapeHtml(item.id)} · ${escapeHtml(item.source)}</small></div></td><td class="host-cell">${escapeHtml(item.host)}</td><td>${formatDate(item.timestamp)}</td><td>${badge(item.ai_verdict)}</td><td>${badge(item.analyst_verdict)}</td><td>${badge(item.workflow_status)}</td>`;
+  return `<tr class="${item.demo_new ? "demo-arrival" : ""}" data-incident-id="${escapeHtml(item.id)}">${cells}<td><button class="row-button" type="button" aria-label="사건 열기"><svg><use href="#i-chevron"/></svg></button></td></tr>`;
 }
 
 function bindRows(root) {
@@ -165,7 +298,7 @@ function renderOverview() {
   $("#metricMalicious").textContent = incidents.filter((item) => item.ai_verdict === "true_positive").length;
   $("#metricInconclusive").textContent = incidents.filter((item) => item.ai_verdict === "inconclusive").length;
   $("#metricHosts").textContent = new Set(incidents.map((item) => item.host)).size;
-  $("#metricAnalyzing").textContent = "분석 중 0건";
+  $("#metricAnalyzing").textContent = `분석 중 ${state.incidents.filter((item) => item.ai_verdict === "pending").length}건`;
   $("#navIncidentCount").textContent = state.incidents.length;
   renderTrend(incidents, start, end);
   renderSeverity(incidents);
@@ -260,6 +393,26 @@ function renderDrawer(incident) {
   const timelineHtml = timeline.length ? `<div class="timeline">${timeline.map((item, index) => `<div class="timeline-item"><span class="timeline-dot"></span><div class="timeline-card-wrap"><button class="timeline-card timeline-log-link" type="button" data-evidence-index="${index}"><time>${escapeHtml(formatUtc(item.timestamp, true))} UTC · Event ${escapeHtml(item.code || "—")}</time><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail || "")}</small><span class="timeline-action">원본 로그 보기</span></button>${item.linkedIncidentId ? `<button class="timeline-alert-link" type="button" data-linked-incident="${escapeHtml(item.linkedIncidentId)}">연결 Alert 보기</button>` : ""}</div></div>`).join("")}</div>` : `<p>표시할 관련 로그가 없습니다.</p>`;
   $("#drawerId").textContent = incident.id;
   $("#drawerTitle").textContent = incident.title;
+  const analyzing = incident.demo_state === "analyzing" || incident.ai_verdict === "pending";
+  $("#downloadReport").classList.toggle("hidden", analyzing);
+  if (analyzing) {
+    $("#drawerContent").innerHTML = `
+      <section class="incident-hero demo-analysis-hero">
+        <div class="incident-hero-top"><div>${badge("pending")}<h3>${escapeHtml(incident.summary)}</h3><p>${escapeHtml(incident.investigation)}</p></div><div class="analysis-spinner" aria-label="AI 분석 중"></div></div>
+        <div class="incident-meta"><div><span>호스트</span><strong>${escapeHtml(incident.host)}</strong></div><div><span>발생 시각</span><strong>${escapeHtml(formatUtc(incident.timestamp, true))} UTC</strong></div><div><span>원본 Alert</span><strong>${incident.alert_count}개</strong></div></div>
+      </section>
+      <section class="detail-section analysis-progress">
+        <h3>AI 조사 진행 상황</h3>
+        <div class="analysis-step done">Sigma Alert 수신</div>
+        <div class="analysis-step active">관련 로그 조회 및 상관분석</div>
+        <div class="analysis-step">사건 보고서 생성</div>
+        <p>Elasticsearch에서 프로세스·파일·네트워크 이벤트를 확인하고 있습니다.</p>
+      </section>
+      ${rawAlertSection(incident)}`;
+    $$('[data-copy-alert]', $("#drawerContent")).forEach((button) => button.addEventListener("click", () => copyJson(incident.raw_alerts[Number(button.dataset.copyAlert)])));
+    return;
+  }
+  $("#downloadReport").classList.remove("hidden");
   $("#drawerContent").innerHTML = `
     <section class="incident-hero">
       <div class="incident-hero-top"><div>${badge(incident.ai_verdict)}<h3>${escapeHtml(incident.summary)}</h3><p>Sigma Alert ${incident.alert_count}개와 관련 로그 타임라인을 바탕으로 구성된 AI 조사 결과입니다.</p></div><div class="risk"><span><strong>${incident.risk_score}</strong><small>RISK SCORE</small></span></div></div>
@@ -418,7 +571,10 @@ function showView(name) {
   state.view = name;
   $$(".view").forEach((view) => view.classList.toggle("active", view.id === `${name}View`));
   $$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === name));
-  if (name === "incidents") renderIncidentList();
+  if (name === "incidents") {
+    armDemoFromAlertView();
+    renderIncidentList();
+  }
   if (name === "logs") renderLogs();
   if (window.innerWidth <= 820) $(".sidebar").classList.remove("open");
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -475,6 +631,8 @@ function bindEvents() {
   $("#drawerBackdrop").addEventListener("click", closeDrawer);
   $("#userMenu").addEventListener("click", () => $("#logoutButton").classList.toggle("hidden"));
   $("#logoutButton").addEventListener("click", () => toast("공개 화면에서는 별도 로그아웃이 필요하지 않습니다."));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleDemo(); });
+  window.addEventListener("focus", scheduleDemo);
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeDrawer(); if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) { event.preventDefault(); $("#globalSearch").focus(); } });
 }
 
@@ -484,13 +642,14 @@ async function initialize() {
     const response = await fetch("data/set01.json", { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     state.data = await response.json();
-    state.incidents = state.data.incidents.map(normalizeIncident);
+    configureDemo(state.data.incidents.map(normalizeIncident));
     populateDatasetSelectors();
     initializeInputs();
     renderOverview();
     renderIncidentList();
     renderLogs();
     $("#lastUpdated").textContent = "방금 전 업데이트";
+    scheduleDemo();
   } catch (error) {
     toast(`데이터를 불러오지 못했습니다: ${error.message}`, true);
   }
