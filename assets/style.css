@@ -114,7 +114,7 @@ main { padding: 34px 36px 52px; }.view { display: none; max-width: 1540px; margi
 @keyframes spin { to { transform: rotate(360deg); } }
 .timeline-card-wrap { display: grid; gap: 7px; }.timeline-log-link { width: 100%; color: inherit; text-align: left; transition: border-color .18s, background .18s, box-shadow .18s; }.timeline-log-link:hover, .timeline-log-link:focus-visible { border-color: #8bb9b4; outline: 0; background: #f2f8f7; box-shadow: 0 5px 16px rgba(32, 91, 88, .08); }.timeline-action { display: block; margin-top: 8px; color: var(--teal); font-size: .67rem; font-weight: 800; }.timeline-alert-link { width: max-content; padding: 5px 9px; color: #7d4c12; border: 1px solid #ead2ad; border-radius: 7px; background: #fff8ed; font-size: .65rem; font-weight: 800; }.timeline-alert-link:hover, .timeline-alert-link:focus-visible { border-color: #d3a768; outline: 0; background: #fff3df; }.log-row.evidence-target td { background: #eaf6f3; }.log-row.evidence-target { box-shadow: inset 4px 0 0 var(--teal); }
 
-.demo-arrival td { animation: demo-row-pulse 3.8s ease-in-out 1 both; }
+.demo-arrival td { animation: demo-row-pulse 1.1s ease-in-out 5; }
 .demo-analysis-hero { overflow: hidden; }
 .analysis-spinner { width: 78px; height: 78px; flex: 0 0 auto; border: 6px solid #dce9e7; border-top-color: var(--teal); border-radius: 50%; animation: spin .9s linear infinite; }
 .analysis-progress { overflow: hidden; }
@@ -126,7 +126,7 @@ main { padding: 34px 36px 52px; }.view { display: none; max-width: 1540px; margi
 .analysis-step.active { color: var(--teal-dark); background: #f3f9f8; }
 .analysis-step.active::before { border-color: var(--teal); box-shadow: 0 0 0 0 rgba(23, 107, 102, .24); animation: analysis-pulse 1.3s ease-out infinite; }
 .analysis-progress > p { margin: 14px 0 0; color: var(--muted); font-size: .75rem; line-height: 1.6; }
-@keyframes demo-row-pulse { 0%, 42%, 100% { background: transparent; } 18% { background: rgba(189, 61, 70, .10); } 68% { background: rgba(189, 61, 70, .07); } }
+@keyframes demo-row-pulse { 0%, 100% { background: transparent; } 50% { background: rgba(189, 61, 70, .11); } }
 @keyframes analysis-pulse { 70% { box-shadow: 0 0 0 8px rgba(23, 107, 102, 0); } 100% { box-shadow: 0 0 0 0 rgba(23, 107, 102, 0); } }
 
 @media (max-width: 1180px) {
