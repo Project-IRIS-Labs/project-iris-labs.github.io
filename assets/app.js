@@ -151,7 +151,7 @@ function configureDemo(incidents) {
   const template = incidents.find((item) => item.id === DEMO_INCIDENT_ID) || incidents[0];
   const baseAt = parseDemoStart(params.get("start"));
   const delayMs = demoNumber(params, "delay", 15, 1, 120) * 1000;
-  const analysisMs = demoNumber(params, "analysis", 15, 2, 60) * 1000;
+  const analysisMs = demoNumber(params, "analysis", 30, 2, 60) * 1000;
   const startAt = baseAt ? new Date(baseAt.getTime() + delayMs) : null;
   state.demo = {
     template,
